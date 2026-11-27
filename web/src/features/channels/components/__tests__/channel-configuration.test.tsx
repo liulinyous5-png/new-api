@@ -47,6 +47,11 @@ import {
   CHANNEL_TYPE_SGLANG,
   CHANNEL_TYPE_VLLM,
 } from '../../constants'
+import {
+  CHANNEL_FORM_DEFAULT_VALUES,
+  channelFormSchema,
+  buildSettingJSON,
+} from '../../lib/channel-form'
 import { channelSchema, type Channel } from '../../types'
 import { ChannelPluginExtensions } from '../channel-plugin-extensions'
 import { ChannelsProvider } from '../channels-provider'
@@ -3063,4 +3068,109 @@ test('AWS interface selection is disabled without sensitive channel write permis
   expect(
     await screen.findByRole('combobox', { name: 'AWS API' })
   ).toBeDisabled()
+})
+
+test('editing RPM caps preserves existing settings and can remove model limits', async () => {
+  const user = userEvent.setup()
+  editingChannel.models = 'custom-model,new-model'
+  editingChannel.setting = JSON.stringify({
+    rpm: { total: 60, models: { 'upstream-model': 20 } },
+    http_protocol: 'http1',
+  })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true, message: '' } })
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
+  const total = screen.getByRole('spinbutton', { name: 'Channel RPM limit' })
+  expect(total).toHaveValue(60)
+  expect(
+    screen.getByRole('spinbutton', { name: 'Model RPM limit' })
+  ).toHaveValue(20)
+  await user.clear(total)
+  await user.type(total, '100')
+  await user.click(screen.getByRole('button', { name: 'Remove' }))
+  await user.click(screen.getByRole('button', { name: 'Add model limit' }))
+  await user.click(screen.getByRole('combobox', { name: 'Upstream model' }))
+  await user.click(screen.getByRole('option', { name: 'new-model' }))
+  const cap = screen.getByRole('spinbutton', { name: 'Model RPM limit' })
+  await user.clear(cap)
+  await user.type(cap, '10')
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const payload = put.mock.calls[0]?.[1] as { setting: string }
+  expect(JSON.parse(payload.setting)).toMatchObject({
+    rpm: { total: 100, models: { 'new-model': 10 } },
+    http_protocol: 'http1',
+  })
+  expect(
+    JSON.parse(payload.setting).rpm.models['upstream-model']
+  ).toBeUndefined()
+})
+
+test.each([
+  { rpm_total: -1 },
+  { rpm_total: 0.5 },
+  { rpm_total: 100001 },
+  { rpm_models: [{ model: '', limit: 1 }] },
+  {
+    rpm_models: [
+      { model: 'a', limit: 1 },
+      { model: ' a ', limit: 2 },
+    ],
+  },
+  { rpm_models: [{ model: 'a', limit: -1 }] },
+  { rpm_models: [{ model: 'a', limit: 1.5 }] },
+  { rpm_models: [{ model: 'a', limit: 100001 }] },
+  { rpm_models: [{ model: '界'.repeat(171), limit: 1 }] },
+  {
+    rpm_models: Array.from({ length: 101 }, (_, i) => ({
+      model: `m${i}`,
+      limit: 1,
+    })),
+  },
+])('invalid RPM configuration cannot be submitted: %j', (limits) => {
+  const result = channelFormSchema.safeParse({
+    ...CHANNEL_FORM_DEFAULT_VALUES,
+    name: 'test',
+    key: 'test',
+    models: 'model',
+    ...limits,
+  })
+  expect(result.success).toBe(false)
+  if (!result.success) {
+    expect(
+      result.error.issues.some((issue) =>
+        String(issue.path[0]).startsWith('rpm_')
+      )
+    ).toBe(true)
+  }
+})
+
+test('zero RPM disables limits and case-sensitive upstream names keep separate caps', () => {
+  const base = {
+    ...CHANNEL_FORM_DEFAULT_VALUES,
+    name: 'test',
+    key: 'test',
+    models: 'model',
+  }
+  const disabled = channelFormSchema.parse({
+    ...base,
+    rpm_total: 0,
+    rpm_models: [{ model: 'model', limit: 0 }],
+  })
+  expect(JSON.parse(buildSettingJSON(disabled))).not.toHaveProperty('rpm')
+  const enabled = channelFormSchema.parse({
+    ...base,
+    rpm_total: 2,
+    rpm_models: [
+      { model: 'A', limit: 1 },
+      { model: 'a', limit: 2 },
+    ],
+  })
+  expect(JSON.parse(buildSettingJSON(enabled)).rpm).toEqual({
+    total: 2,
+    models: { A: 1, a: 2 },
+  })
 })

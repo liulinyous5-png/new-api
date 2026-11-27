@@ -91,6 +91,7 @@ import { parseUpstreamUpdateMeta } from '../lib/upstream-update-utils'
 import type { Channel } from '../types'
 import { ChannelMetricsCell } from './channel-metrics-cell'
 import { ChannelRowActionsLayoutContext } from './channel-row-actions-context'
+import { ChannelRPMCell } from './channel-rpm-cell'
 import { TaskPluginChannelBadge } from './channel-type-badge'
 import { useChannels } from './channels-provider'
 import { DataTableRowActions } from './data-table-row-actions'
@@ -1251,6 +1252,14 @@ export function useChannelsColumns(
         header: t('Success rate'),
         cell: ({ row }) => <ChannelMetricsCell channel={row.original} />,
         size: 180,
+        enableSorting: false,
+      },
+
+      {
+        id: 'rpm',
+        header: t('RPM'),
+        cell: ({ row }) => <ChannelRPMCell channel={row.original} />,
+        size: 120,
         enableSorting: false,
       },
 

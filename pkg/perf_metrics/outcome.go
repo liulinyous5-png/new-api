@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	channelrpm "github.com/QuantumNous/new-api/pkg/channel_rpm"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 )
@@ -23,7 +24,7 @@ const (
 // after its context is canceled. Classification is independent of retries,
 // channel disabling and billing.
 func ClassifyRelayOutcome(ctx context.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) Outcome {
-	if info == nil || info.PerformanceBusinessRejection {
+	if info == nil || info.PerformanceBusinessRejection || channelrpm.IsRejection(apiErr) {
 		return OutcomeIgnored
 	}
 	stream := info.StreamStatus.OutcomeSnapshot()

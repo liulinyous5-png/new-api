@@ -231,6 +231,10 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 	baseURL := c.GetString("base_url")
 	fullRequestURL := fmt.Sprintf("%s%s", baseURL, requestURL)
 	service.RequestPolicy(c).BeginAttempt(&model.Channel{Id: c.GetInt("channel_id")}, info.UsingGroup)
+	info.UpstreamModelName = modelName
+	if limited := service.AdmitChannelRPM(c, info); limited != nil {
+		return &dto.MidjourneyResponse{Code: limited.StatusCode, Description: limited.Error()}
+	}
 	mjResp, _, err := service.DoMidjourneyHttpRequest(c, time.Second*60, fullRequestURL)
 	accepted := service.RecordMidjourneyPolicyResponse(c, mjResp, err)
 	perfmetrics.RecordMidjourneyAttempt(c.Request.Context(), c.GetInt("channel_id"), modelName, accepted, mjResp, err)
@@ -501,6 +505,9 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 			}
 			c.Set("base_url", channel.GetBaseURL())
 			c.Set("channel_id", originTask.ChannelId)
+			relayInfo.ChannelId = channel.Id
+			relayInfo.ChannelSetting = channel.GetSetting()
+			service.GetChannelConstraints(c).AddPin(dto.ChannelPin{ChannelId: channel.Id, Source: dto.PinSourceOriginTask, Rank: dto.PinRankOriginTask, RetryMode: dto.PinRetrySingleAttempt})
 			c.Request.Header.Set("Authorization", fmt.Sprintf("Bearer %s", channel.Key))
 			logger.LogDebug(c, "Midjourney action uses origin channel: id=%s, base_url=%s", strconv.Itoa(originTask.ChannelId), channel.GetBaseURL())
 		}
@@ -553,6 +560,10 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 	}
 
 	service.RequestPolicy(c).BeginAttempt(&model.Channel{Id: c.GetInt("channel_id")}, relayInfo.UsingGroup)
+	relayInfo.UpstreamModelName = modelName
+	if limited := service.AdmitChannelRPM(c, relayInfo); limited != nil {
+		return &dto.MidjourneyResponse{Code: limited.StatusCode, Description: limited.Error()}
+	}
 	midjResponseWithStatus, responseBody, err := service.DoMidjourneyHttpRequest(c, time.Second*60, fullRequestURL)
 	accepted := service.RecordMidjourneyPolicyResponse(c, midjResponseWithStatus, err)
 	perfmetrics.RecordMidjourneyAttempt(c.Request.Context(), c.GetInt("channel_id"), modelName, accepted, midjResponseWithStatus, err)

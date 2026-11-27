@@ -417,6 +417,9 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	if info.ChannelSetting.TLSInsecureSkipVerify {
 		dialer.TLSClientConfig = common2.InsecureTLSConfig
 	}
+	if limitErr := service.AdmitChannelRPM(c, info); limitErr != nil {
+		return nil, limitErr
+	}
 	targetConn, resp, err := dialer.DialContext(c.Request.Context(), fullRequestURL, targetHeader)
 	if err != nil {
 		statusCode := http.StatusInternalServerError
@@ -474,6 +477,14 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			policy.String())
 	}
 
+	if limitErr := service.AdmitChannelRPM(c, info); limitErr != nil {
+		// Match http.Client's ownership of the outbound body even when it is
+		// rejected locally. Shared replay storage hides Close at construction.
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, limitErr
+	}
 	if info.IsStream {
 		helper.SetEventStreamHeaders(c)
 		// 处理流式请求的 ping 保活

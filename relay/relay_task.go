@@ -352,6 +352,10 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	// 9. 发送请求
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
+		if service.IsChannelRPMError(err) {
+			limited := service.LastChannelRPMError(c)
+			return nil, service.TaskErrorWrapperLocal(limited, string(limited.GetErrorCode()), limited.StatusCode)
+		}
 		return nil, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError, common.UpstreamAddresses(c)...)
 	}
 	if resp == nil {

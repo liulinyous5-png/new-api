@@ -265,6 +265,44 @@ export const channelFormSchema = z
     split_by_model: z.boolean().optional(),
     key_mode: z.enum(['append', 'replace']).optional(), // For editing multi-key channels
     // Channel extra settings (stored in setting JSON, not sent directly)
+    rpm_total: z
+      .number()
+      .int('Invalid channel RPM limits')
+      .min(0, 'Invalid channel RPM limits')
+      .max(100000, 'Invalid channel RPM limits')
+      .optional(),
+    rpm_models: z
+      .array(
+        z.object({
+          model: z
+            .string()
+            .trim()
+            .min(1, 'Invalid channel RPM limits')
+            .refine(
+              (value) => new TextEncoder().encode(value).length <= 512,
+              'Invalid channel RPM limits'
+            )
+            .refine(
+              (value) =>
+                !['\0', '\r', '\n', '\t'].some((character) =>
+                  value.includes(character)
+                ),
+              'Invalid channel RPM limits'
+            ),
+          limit: z
+            .number()
+            .int('Invalid channel RPM limits')
+            .min(0, 'Invalid channel RPM limits')
+            .max(100000, 'Invalid channel RPM limits'),
+        })
+      )
+      .max(100, 'Invalid channel RPM limits')
+      .refine(
+        (items) =>
+          new Set(items.map((item) => item.model)).size === items.length,
+        'Invalid channel RPM limits'
+      )
+      .optional(),
     force_format: z.boolean().optional(),
     thinking_to_content: z.boolean().optional(),
     proxy: z
@@ -483,6 +521,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   split_by_model: false,
   key_mode: 'append',
   // Channel extra settings
+  rpm_total: 0,
+  rpm_models: [],
   force_format: false,
   thinking_to_content: false,
   proxy: '',
@@ -528,6 +568,8 @@ export function transformChannelToFormDefaults(
 ): ChannelFormValues {
   // Parse channel extra settings from setting field
   let extraSettings = {
+    rpm_total: 0,
+    rpm_models: [] as { model: string; limit: number }[],
     task_plugin_key: '',
     task_extend_plugin_keys: [] as string[],
     force_format: false,
@@ -550,6 +592,10 @@ export function transformChannelToFormDefaults(
         parsed.http2_connection_shards
       )
       extraSettings = {
+        rpm_total: parsed.rpm?.total ?? 0,
+        rpm_models: Object.entries(parsed.rpm?.models ?? {}).map(
+          ([model, limit]) => ({ model, limit: Number(limit) })
+        ),
         task_plugin_key: parsed.task_plugin_key || '',
         task_extend_plugin_keys: readTaskExtendPluginKeys(channel.type, parsed),
         force_format: parsed.force_format || false,
@@ -684,7 +730,16 @@ export function transformChannelToFormDefaults(
  * Build the setting JSON string from form extra settings
  */
 export function buildSettingJSON(formData: ChannelFormValues): string {
+  const rpmModels = Object.fromEntries(
+    (formData.rpm_models ?? [])
+      .filter((item) => item.limit > 0)
+      .map((item) => [item.model.trim(), item.limit])
+  )
   const settingObj: Record<string, unknown> = {
+    rpm:
+      (formData.rpm_total ?? 0) > 0 || Object.keys(rpmModels).length > 0
+        ? { total: formData.rpm_total ?? 0, models: rpmModels }
+        : undefined,
     task_plugin_key:
       formData.type === CHANNEL_TYPE_TASK_PLUGIN
         ? formData.task_plugin_key?.trim() || ''

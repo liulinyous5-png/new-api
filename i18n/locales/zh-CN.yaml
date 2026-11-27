@@ -92,3 +92,6 @@ channel.upstream_update_added_models: "新增模型示例（展示 {{.Shown}}/{{
 channel.upstream_update_removed_models: "删除模型示例（展示 {{.Shown}}/{{.Total}}）：{{.Models}}"
 channel.upstream_update_failed_channels: "失败渠道 ID（展示 {{.Shown}}/{{.Total}}）：{{.Ids}}"
 channel.upstream_update_more_omitted: "（其余 {{.Count}} 个已省略）"
+
+rate_limit.channel_rpm: "渠道请求频率已达上限，请稍后重试。"
+rate_limit.channel_rpm_unavailable: "渠道限流服务暂时不可用，请稍后重试。"

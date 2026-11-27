@@ -12,14 +12,15 @@ import (
 )
 
 type ChannelSettings struct {
-	TaskPluginKey             string `json:"task_plugin_key,omitempty"`
-	ForceFormat               bool   `json:"force_format,omitempty"`
-	ThinkingToContent         bool   `json:"thinking_to_content,omitempty"`
-	Proxy                     string `json:"proxy"`
-	PassThroughBodyEnabled    bool   `json:"pass_through_body_enabled,omitempty"`
-	ResponsesWebSocketEnabled bool   `json:"responses_websocket_enabled,omitempty"`
-	SystemPrompt              string `json:"system_prompt,omitempty"`
-	SystemPromptOverride      bool   `json:"system_prompt_override,omitempty"`
+	RPM                       *ChannelRPMLimits `json:"rpm,omitempty"`
+	TaskPluginKey             string            `json:"task_plugin_key,omitempty"`
+	ForceFormat               bool              `json:"force_format,omitempty"`
+	ThinkingToContent         bool              `json:"thinking_to_content,omitempty"`
+	Proxy                     string            `json:"proxy"`
+	PassThroughBodyEnabled    bool              `json:"pass_through_body_enabled,omitempty"`
+	ResponsesWebSocketEnabled bool              `json:"responses_websocket_enabled,omitempty"`
+	SystemPrompt              string            `json:"system_prompt,omitempty"`
+	SystemPromptOverride      bool              `json:"system_prompt_override,omitempty"`
 	// TaskExtendPluginKeys lists the task plugins a New API channel (type 60)
 	// is extended with. The upstream gateway may host many plugins, so the
 	// channel serves every listed plugin's models while the request still pins
@@ -35,6 +36,46 @@ type ChannelSettings struct {
 	// TLSInsecureSkipVerify accepts upstream certificates that fail
 	// verification, such as self-signed ones, for this channel only.
 	TLSInsecureSkipVerify bool `json:"tls_insecure_skip_verify,omitempty"`
+}
+
+// ChannelRPMLimits are host admission limits, shared by all credentials in a
+// channel. Model keys are the case-sensitive, mapped upstream model names.
+type ChannelRPMLimits struct {
+	Total  int            `json:"total"`
+	Models map[string]int `json:"models,omitempty"`
+}
+
+const MaxChannelRPM = 100000
+const MaxChannelRPMModels = 100
+
+func (r *ChannelRPMLimits) Enabled() bool {
+	if r == nil {
+		return false
+	}
+	if r.Total > 0 {
+		return true
+	}
+	for _, limit := range r.Models {
+		if limit > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *ChannelRPMLimits) Validate() error {
+	if r == nil {
+		return nil
+	}
+	if r.Total < 0 || r.Total > MaxChannelRPM || len(r.Models) > MaxChannelRPMModels {
+		return fmt.Errorf("Invalid channel RPM limits")
+	}
+	for name, limit := range r.Models {
+		if name == "" || strings.TrimSpace(name) != name || len(name) > 512 || strings.ContainsAny(name, "\x00\r\n\t") || limit < 0 || limit > MaxChannelRPM {
+			return fmt.Errorf("Invalid channel RPM limits")
+		}
+	}
+	return nil
 }
 
 // BindsTaskPlugin reports whether the channel is bound to the task plugin,

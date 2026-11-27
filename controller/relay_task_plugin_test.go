@@ -14,10 +14,13 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	channelrpm "github.com/QuantumNous/new-api/pkg/channel_rpm"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -659,4 +662,33 @@ func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {
 	assert.Equal(t, []string{"reserve", "refund"}, events)
 	assert.Equal(t, 1, billing.refunds)
 	assert.False(t, c.Writer.Written())
+}
+
+func TestTaskChannelRPMRejectionRefundsWithoutSubmitting(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	previousRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = previousRedis })
+	events := []string{}
+	billing := &taskSubmissionTestBilling{events: &events}
+	c := taskSubmissionTestContext()
+	info := taskSubmissionRelayInfo(billing)
+	info.ChannelId = int(time.Now().UnixNano())
+	info.LockedChannel = &model.Channel{Id: info.ChannelId}
+	info.ChannelSetting.RPM = &kitdto.ChannelRPMLimits{Total: 1}
+	decision, err := channelrpm.Try(c.Request.Context(), info.ChannelId, "plugin-model", info.ChannelSetting.RPM, "seed")
+	require.NoError(t, err)
+	require.True(t, decision.Allowed)
+	outcome, taskErr := executeTaskSubmissionWith(c, info, func(c *gin.Context, info *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+		limited := service.AdmitChannelRPM(c, info)
+		require.NotNil(t, limited)
+		return nil, service.TaskErrorWrapperLocal(limited, string(limited.GetErrorCode()), limited.StatusCode)
+	})
+	assert.Nil(t, outcome)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, 429, taskErr.StatusCode)
+	assert.Equal(t, "channel_rpm_limited", taskErr.Code)
+	assert.Equal(t, []string{"refund"}, events)
+	assert.Equal(t, 1, billing.refunds)
+	assert.Equal(t, 0, service.RequestPolicy(c).Attempts)
 }

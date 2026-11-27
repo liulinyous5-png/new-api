@@ -1,0 +1,70 @@
+{
+  "summary": {
+    "tested": 3,
+    "success": 3,
+    "failed": 0,
+    "unique_exit_ips": 3,
+    "repeated_exit_ips": {},
+    "failure_reasons": {},
+    "finished_at": "2026-11-22T23:38:07+08:00"
+  },
+  "results": [
+    {
+      "line": 1,
+      "session": "71087051",
+      "proxy_host": "154.51.240.61",
+      "proxy_port": 10000,
+      "success": true,
+      "exit_ip": "74.96.35.40",
+      "attempts": [
+        {
+          "target": "https://api.ipify.org?format=json",
+          "curl_exit_code": 0,
+          "http_status": 200,
+          "seconds": 1.189828,
+          "tcp_connect_seconds": 0.002128,
+          "error": ""
+        }
+      ],
+      "checked_at": "2026-11-22T23:38:04+08:00"
+    },
+    {
+      "line": 101,
+      "session": "42665823",
+      "proxy_host": "154.51.240.61",
+      "proxy_port": 10000,
+      "success": true,
+      "exit_ip": "76.153.30.225",
+      "attempts": [
+        {
+          "target": "https://api.ipify.org?format=json",
+          "curl_exit_code": 0,
+          "http_status": 200,
+          "seconds": 2.057472,
+          "tcp_connect_seconds": 0.002098,
+          "error": ""
+        }
+      ],
+      "checked_at": "2026-11-22T23:38:04+08:00"
+    },
+    {
+      "line": 200,
+      "session": "24108689",
+      "proxy_host": "154.51.240.61",
+      "proxy_port": 10000,
+      "success": true,
+      "exit_ip": "47.231.199.173",
+      "attempts": [
+        {
+          "target": "https://api.ipify.org?format=json",
+          "curl_exit_code": 0,
+          "http_status": 200,
+          "seconds": 1.499905,
+          "tcp_connect_seconds": 0.002115,
+          "error": ""
+        }
+      ],
+      "checked_at": "2026-11-22T23:38:04+08:00"
+    }
+  ]
+}

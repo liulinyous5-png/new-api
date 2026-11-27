@@ -138,6 +138,9 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 }
 
 func ResetStatusCode(newApiErr *types.NewAPIError, statusCodeMappingStr string) {
+	if IsChannelRPMError(newApiErr) {
+		return
+	}
 	if newApiErr == nil {
 		return
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
@@ -159,6 +160,29 @@ func TestChannelScopeDatabase(t *testing.T) {
 			list("/api/channel/search?keyword=scope-", 2)
 			list("/api/channel/search?keyword=scope-&tag_mode=true", 2)
 			list("/api/channel/search?keyword=scope-gemini-hidden&tag_mode=true", 0)
+			// RPM configuration uses the existing settings column: verify save,
+			// reload and the real scoped HTTP response on every database engine.
+			for _, index := range []int{0, 2} {
+				settings := fmt.Sprintf(`{"rpm":{"total":60,"models":{"%s":30}}}`, channels[index].Models)
+				require.NoError(t, model.DB.Model(&channels[index]).Update("setting", settings).Error)
+				reloaded, reloadErr := model.GetChannelById(ids[index], true)
+				require.NoError(t, reloadErr)
+				assert.Equal(t, &dto.ChannelRPMLimits{Total: 60, Models: map[string]int{channels[index].Models: 30}}, reloaded.GetSetting().RPM)
+			}
+			rpmResponse := request(http.MethodGet, fmt.Sprintf("/api/channel/metrics?channel_ids=%d,%d&minutes=5", ids[0], ids[2]), "")
+			require.Equal(t, 200, rpmResponse.Code, rpmResponse.Body.String())
+			var rpmResult struct {
+				Data perfmetrics.ChannelMetricsResult
+			}
+			require.NoError(t, common.Unmarshal(rpmResponse.Body.Bytes(), &rpmResult))
+			require.Len(t, rpmResult.Data.RPM, 1)
+			assert.Equal(t, ids[0], rpmResult.Data.RPM[0].ChannelID)
+			assert.Equal(t, 60, rpmResult.Data.RPM[0].Limit)
+			assert.Empty(t, rpmResult.Data.RPM[0].Models)
+			rpmResponse = request(http.MethodGet, fmt.Sprintf("/api/channel/metrics?channel_ids=%d&minutes=5&rpm_models=true", ids[0]), "")
+			require.NoError(t, common.Unmarshal(rpmResponse.Body.Bytes(), &rpmResult))
+			require.Len(t, rpmResult.Data.RPM[0].Models, 1)
+			assert.Equal(t, "scope-model-a", rpmResult.Data.RPM[0].Models[0].Model)
 			metrics := []model.ChannelMetric{
 				{ID: "scope-visible-metric", ChannelID: ids[0], BucketTs: time.Now().Unix(), ModelName: "scope-visible-metric-model", Kind: "relay", Result: "success", Count: 1},
 				{ID: "scope-hidden-metric", ChannelID: ids[2], BucketTs: time.Now().Unix(), ModelName: "scope-hidden-metric-model", Kind: "relay", Result: "success", Count: 1},

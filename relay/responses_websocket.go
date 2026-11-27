@@ -293,6 +293,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			return apiErr
 		}
 		metricChannelID = s.lockedChannelID
+		if limitErr := service.AdmitChannelRPM(c, info); limitErr != nil {
+			return limitErr
+		}
 		if err := s.writeTarget(websocket.TextMessage, payload); err != nil {
 			state.closeCode = websocket.CloseInternalServerErr
 			return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
@@ -333,6 +336,14 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			target, dialErr := relaychannel.DoWssRequest(adaptor, c, info, nil)
 			if dialErr != nil {
 				apiErr = service.NormalizeViolationFeeError(types.NewError(dialErr, types.ErrorCodeDoRequestFailed))
+				if service.IsChannelRPMError(apiErr) {
+					metricChannelID = 0
+					if service.SkipChannelRPM(c, channel.Id) {
+						retry.ResetRetryNextTry()
+						continue
+					}
+					return apiErr
+				}
 				perfmetrics.RecordChannelAttempt(c.Request.Context(), metricChannelID, info, info.RetryIndex == 0, "relay", apiErr)
 				metricChannelID = 0
 				service.ResetStatusCode(apiErr, c.GetString("status_code_mapping"))
@@ -947,6 +958,9 @@ func selectResponsesWSChannel(c *gin.Context, modelName string, retryParam *serv
 	}
 	channel, _, selectErr := service.SelectChannelForRequest(c, modelName, retryParam)
 	if selectErr != nil {
+		if limited := service.LastChannelRPMError(c); limited != nil && selectErr.Code == limited.GetErrorCode() {
+			return nil, limited
+		}
 		message := selectErr.Message
 		if selectErr.MessageID != "" {
 			message = i18n.T(c, selectErr.MessageID, selectErr.Params)

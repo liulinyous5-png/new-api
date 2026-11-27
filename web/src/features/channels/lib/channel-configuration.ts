@@ -48,7 +48,14 @@ const CONFIGURATION_BLOCKS = {
   modelMapping: { section: 'routing', fields: ['model_mapping'] },
   routingStrategy: {
     section: 'routing',
-    fields: ['priority', 'weight', 'test_model', 'auto_ban'],
+    fields: [
+      'priority',
+      'weight',
+      'test_model',
+      'auto_ban',
+      'rpm_total',
+      'rpm_models',
+    ],
   },
   overrideRules: {
     section: 'request',
@@ -141,6 +148,8 @@ export function getChannelConfigurationState(
   const configured: Record<ChannelConfigurationBlock, boolean> = {
     modelMapping: hasConfiguredJson(values.model_mapping),
     routingStrategy: Boolean(
+      (values.rpm_total ?? 0) > 0 ||
+      values.rpm_models?.some((item) => item.limit > 0) ||
       values.priority ||
       values.weight ||
       values.test_model?.trim() ||

@@ -39,6 +39,7 @@ import type {
 import { channelSchema } from '../../types'
 import { ChannelMetricsCell } from '../channel-metrics-cell'
 import { ChannelMetricsProvider } from '../channel-metrics-provider'
+import { ChannelRPMCell } from '../channel-rpm-cell'
 import { ChannelsProvider } from '../channels-provider'
 
 const i18n = createInstance()
@@ -93,7 +94,11 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function renderMetrics(data: ChannelMetricsResponse | Error, tag = false) {
+function renderMetrics(
+  data: ChannelMetricsResponse | Error,
+  tag = false,
+  rpm = false
+) {
   const channels = tag ? [channel, { ...channel, id: 2 }] : [channel]
   const row = tag ? { ...channel, children: channels } : channel
   const get = vi.spyOn(api, 'get')
@@ -109,6 +114,7 @@ function renderMetrics(data: ChannelMetricsResponse | Error, tag = false) {
         <ChannelsProvider>
           <ChannelMetricsProvider channels={channels}>
             <ChannelMetricsCell channel={row} />
+            {rpm && <ChannelRPMCell channel={row} />}
           </ChannelMetricsProvider>
         </ChannelsProvider>
       </QueryClientProvider>
@@ -396,4 +402,61 @@ test('tag success rates weight request counts instead of averaging channel perce
   })
   expect(button).toHaveTextContent('89.11% · 101 attempts')
   expect(button).not.toHaveTextContent('45%')
+})
+
+test('RPM usage shares the page request and loads model counters only when opened', async () => {
+  const get = renderMetrics(
+    {
+      enabled: true,
+      window_start: 1,
+      window_end: 100,
+      channels: [metric],
+      rpm: [
+        {
+          channel_id: 1,
+          used: 12,
+          limit: 60,
+          skipped: 3,
+          models: [{ model: 'mapped-model', used: 8, limit: 20 }],
+        },
+      ],
+    },
+    false,
+    true
+  )
+  const user = userEvent.setup()
+  const button = await screen.findByRole('button', { name: 'View RPM limits' })
+  expect(button).toHaveTextContent('12 / 60')
+  expect(get).toHaveBeenCalledTimes(1)
+  expect(get.mock.calls[0]?.[1]).toMatchObject({
+    params: { channel_ids: '1', minutes: 5 },
+  })
+  await user.click(button)
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText('mapped-model')).toBeInTheDocument()
+  expect(
+    within(dialog).getByText('Rate-limit skips', { exact: false })
+  ).toHaveTextContent('3')
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(get.mock.calls[1]?.[1]).toMatchObject({
+    params: { channel_ids: '1', rpm_models: true },
+  })
+})
+
+test('RPM storage errors do not present a configured channel as unlimited', async () => {
+  renderMetrics(
+    {
+      enabled: true,
+      window_start: 1,
+      window_end: 100,
+      channels: [metric],
+      rpm_error: true,
+    },
+    false,
+    true
+  )
+  expect(
+    await screen.findByRole('button', { name: 'Retry' })
+  ).toBeInTheDocument()
+  expect(screen.queryByText('Unlimited')).not.toBeInTheDocument()
 })

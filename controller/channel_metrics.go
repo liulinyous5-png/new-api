@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	channelrpm "github.com/QuantumNous/new-api/pkg/channel_rpm"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/gin-gonic/gin"
 )
@@ -31,6 +33,13 @@ func GetChannelMetrics(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	limits, err := model.GetChannelRPMLimits(c.Request.Context(), ids)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	result.RPM, err = channelrpm.ReadStatuses(c.Request.Context(), limits, c.Query("rpm_models") == "true" && len(ids) == 1)
+	result.RPMError = err != nil
 	c.Header("Cache-Control", "no-store")
 	common.ApiSuccess(c, result)
 }

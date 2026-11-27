@@ -1,0 +1,182 @@
+{
+  "counts": {
+    "read": 1123495,
+    "unique_selected": 1012001,
+    "included": 1011996,
+    "stream_errors_included": 7349,
+    "stream_errors_excluded": 5,
+    "duplicates": 111494
+  },
+  "totals": {
+    "selected_quota": 94836113178,
+    "included_quota": 94836113178,
+    "stream_errors_included_quota": 1003908954,
+    "stream_errors_excluded_quota": 0
+  },
+  "warnings": {
+    "missing_reasoning_tokens": 1011996,
+    "missing_cache_5m_tokens": 1011996,
+    "missing_cache_1h_tokens": 1011996,
+    "estimated_usage": 28568,
+    "success_not_explicitly_confirmed": 7349,
+    "included_stream_errors": 7349,
+    "tool_surcharges_in_quota": 15
+  },
+  "dates": {
+    "2026-11-16": {
+      "unique_selected": 1,
+      "included": 1,
+      "included_quota": 1848,
+      "cost_usd": "0.001848"
+    },
+    "2026-11-17": {
+      "unique_selected": 118256,
+      "included": 118255,
+      "included_quota": 9342600324,
+      "cost_usd": "12990.4770328",
+      "stream_errors_included": 658,
+      "stream_errors_included_quota": 65411233,
+      "stream_errors_excluded": 1
+    },
+    "2026-11-18": {
+      "unique_selected": 303250,
+      "included": 303249,
+      "included_quota": 26457112258,
+      "cost_usd": "32798.4086374",
+      "stream_errors_included": 1417,
+      "stream_errors_included_quota": 154628857,
+      "stream_errors_excluded": 1
+    },
+    "2026-11-19": {
+      "unique_selected": 291501,
+      "included": 291498,
+      "included_quota": 38320687794,
+      "cost_usd": "40285.8030497",
+      "stream_errors_included": 4032,
+      "stream_errors_included_quota": 577960768,
+      "stream_errors_excluded": 3
+    },
+    "2026-11-20": {
+      "unique_selected": 187499,
+      "included": 187499,
+      "included_quota": 11716112345,
+      "cost_usd": "17666.6725673",
+      "stream_errors_included": 800,
+      "stream_errors_included_quota": 138354374
+    },
+    "2026-11-21": {
+      "unique_selected": 111494,
+      "included": 111494,
+      "included_quota": 8999598609,
+      "cost_usd": "14408.0304242",
+      "stream_errors_included": 442,
+      "stream_errors_included_quota": 67553722
+    }
+  },
+  "missing_dates": [
+    "2026-11-15"
+  ],
+  "sources": [
+    {
+      "file": "/Users/linyous/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/wxid_lz0xtim5hdpd22_80e8/msg/file/2026-11/mrpoola_vertex_gemini.csv",
+      "bytes": 1586368270,
+      "counts": {
+        "read": 1012001,
+        "included": 1011996,
+        "stream_errors_included": 7349,
+        "stream_errors_excluded": 5
+      }
+    },
+    {
+      "file": "/Users/linyous/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/wxid_lz0xtim5hdpd22_80e8/msg/file/2026-11/mrpoola_vertex_gemini_2026-11-21(1).csv",
+      "bytes": 162185029,
+      "counts": {
+        "read": 111494,
+        "duplicates": 111494
+      }
+    }
+  ],
+  "cost_usd": "118149.3935594",
+  "quota_cost_usd": "189672.226356",
+  "price_overrides": {
+    "gemini-4-carbon": {
+      "input": "2",
+      "output": "10",
+      "cache": "0.1"
+    }
+  },
+  "repricing": {
+    "gemini-4-carbon": {
+      "calls": 553991,
+      "original_cost_usd": "143046.115904",
+      "cost_usd": "71523.2831074",
+      "tool_fee_usd": "0.476"
+    }
+  },
+  "quota_per_unit": "500000",
+  "timezone": "Asia/Shanghai",
+  "filters": {
+    "username": "mrpoola",
+    "group": "vertex_gemini",
+    "start": "2026-11-15",
+    "end_exclusive": "2026-11-22",
+    "stream_errors": "charged"
+  },
+  "input_semantics": "inclusive",
+  "profiles": [
+    {
+      "id": "935a0d4e408e",
+      "model": "gemini-4-carbon",
+      "tier": "base",
+      "expression": "tier(\"base\", p * 4 + c * 20 + cr * 0.2)",
+      "prices": {
+        "p": "4",
+        "c": "20",
+        "cr": "0.2"
+      },
+      "group_ratio": "1",
+      "user_group_ratio": "-1"
+    },
+    {
+      "id": "334df51820e3",
+      "model": "gemini-4-argon",
+      "tier": "standard",
+      "expression": "tier(\"standard\", p * 2 + cr * 0.1 + ai * 2 + c * 10)",
+      "prices": {
+        "p": "2",
+        "cr": "0.1",
+        "ai": "2",
+        "c": "10"
+      },
+      "group_ratio": "1",
+      "user_group_ratio": "-1"
+    },
+    {
+      "id": "7faa27c3fcd5",
+      "model": "gemini-4-neon",
+      "tier": "base",
+      "expression": "tier(\"base\", p * 3 + c * 15 + cr * 0.15)",
+      "prices": {
+        "p": "3",
+        "c": "15",
+        "cr": "0.15"
+      },
+      "group_ratio": "1",
+      "user_group_ratio": "-1"
+    }
+  ],
+  "settlement_percent": "185",
+  "settlement_ratio": "1.85",
+  "settlement_cost_usd": "218576.37808489",
+  "supplier": "TALENT TECH GLOBAL LIMITED",
+  "token_unit": "million",
+  "currency": "USD",
+  "unit_prices": "指定改价模型按最终结算单价和日志 token 数重算，保留原工具费；其余模型按 quota 汇总",
+  "model_names": "保留日志 model_name，未推断官方模型映射",
+  "notes": [
+    "缺少思考明细时输出包含思考；未知数量/单价沿用模板空值标记",
+    "同日同模型不同价格/倍率拆分 SKU；不计算平均单价",
+    "零条日期不代表零消费，文件是否完整需要与数据库核对",
+    "日志 id 去重要求所有输入来自同一个日志数据库"
+  ]
+}

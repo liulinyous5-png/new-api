@@ -242,6 +242,7 @@ import {
   ChannelConfigurationStatusIndicator,
 } from './channel-configuration'
 import { ChannelProviderPicker } from './channel-provider-picker'
+import { ChannelRPMSettings } from './channel-rpm-settings'
 import {
   ChannelApiAccessSection,
   ChannelAuthSection,
@@ -4782,6 +4783,7 @@ export function ChannelMutateDrawer({
           <>
             {redirectPanelActive ? redirectPanelNotice : modelMappingFields}
             {routingFields}
+            <ChannelRPMSettings disabled={sensitiveLocked || isSubmitting} />
           </>
         }
         request={

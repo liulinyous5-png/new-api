@@ -96,6 +96,9 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
             enabled: true,
             window_start: 1,
             window_end: 2,
+            rpm: [
+              { channel_id: 3, used: 12, limit: 60, skipped: 0, models: [] },
+            ],
             channels: [
               {
                 channel_id: 3,
@@ -188,6 +191,9 @@ it('preserves channel success rates and creation time when switching between car
   const createdAt = formatTimestampToDate(1735689600)
   expect(screen.getByText(createdAt)).toBeVisible()
   expect(
+    await screen.findByRole('button', { name: 'View RPM limits' })
+  ).toHaveTextContent('12 / 60')
+  expect(
     await screen.findByRole('button', { name: 'View channel success rates' })
   ).toHaveTextContent('90% · 10 attempts')
   expect(
@@ -195,6 +201,9 @@ it('preserves channel success rates and creation time when switching between car
   ).not.toHaveTextContent('First attempt')
   await user.click(screen.getByRole('button', { name: 'Table view' }))
   expect(screen.getByText(createdAt)).toBeVisible()
+  expect(
+    await screen.findByRole('button', { name: 'View RPM limits' })
+  ).toHaveTextContent('12 / 60')
   expect(
     await screen.findByRole('columnheader', { name: /Success rate/ })
   ).toBeVisible()
@@ -206,6 +215,9 @@ it('preserves channel success rates and creation time when switching between car
   ).not.toHaveTextContent('First attempt')
   await user.click(screen.getByRole('button', { name: 'Card view' }))
   expect(screen.getByText(createdAt)).toBeVisible()
+  expect(
+    await screen.findByRole('button', { name: 'View RPM limits' })
+  ).toHaveTextContent('12 / 60')
   expect(
     screen.getByRole('button', { name: 'View channel success rates' })
   ).toHaveTextContent('90% · 10 attempts')

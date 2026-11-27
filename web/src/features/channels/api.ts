@@ -55,13 +55,18 @@ const channelActionConfig = (
 export async function getChannelMetrics(
   ids: number[],
   minutes: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  rpmModels = false
 ): Promise<ChannelMetricsResponse> {
   const response = await api.get<{
     success: boolean
     data: ChannelMetricsResponse
   }>('/api/channel/metrics', {
-    params: { channel_ids: ids.join(','), minutes },
+    params: {
+      channel_ids: ids.join(','),
+      minutes,
+      ...(rpmModels ? { rpm_models: true } : {}),
+    },
     signal,
     disableDuplicate: true,
   })

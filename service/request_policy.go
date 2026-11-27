@@ -94,6 +94,24 @@ func (s *RequestPolicyState) BeginAttempt(channel *model.Channel, group string) 
 	s.AddEvent(PolicyEvent{ChannelID: channel.Id, Decision: PolicyDecision{Action: "attempt", Reason: "channel_selected", Source: "routing"}})
 }
 
+// RejectChannelAttempt turns selection into a skip when no upstream call was
+// made. Keeping Attempts unchanged prevents local limits from counting as retries.
+func (s *RequestPolicyState) RejectChannelAttempt(channelID int, reason string) {
+	s.mu.Lock()
+	for i := len(s.events) - 1; i >= 0; i-- {
+		event := &s.events[i]
+		if event.ChannelID == channelID && event.Attempt == s.Attempts && event.Decision.Action == "attempt" {
+			s.Attempts = max(0, s.Attempts-1)
+			event.Attempt = s.Attempts
+			event.Decision = PolicyDecision{Action: "skip", Reason: reason, Source: "local"}
+			s.mu.Unlock()
+			return
+		}
+	}
+	s.mu.Unlock()
+	s.AddEvent(PolicyEvent{ChannelID: channelID, Decision: PolicyDecision{Action: "skip", Reason: reason, Source: "local"}})
+}
+
 // RecordPolicyFailure appends the failed attempt and the retry decision made
 // for it. The health entry mirrors the check in ProcessChannelError, which
 // performs the actual disable.

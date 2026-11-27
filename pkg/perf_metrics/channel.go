@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	channelrpm "github.com/QuantumNous/new-api/pkg/channel_rpm"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
@@ -46,6 +47,9 @@ var channelCollector = struct {
 }{nonce: uuid.NewString(), buckets: make(map[channelBucketKey]*channelBucket)}
 
 func RecordChannelAttempt(ctx context.Context, channelID int, info *relaycommon.RelayInfo, first bool, kind string, apiErr *types.NewAPIError) {
+	if channelrpm.IsRejection(apiErr) {
+		return
+	}
 	if info == nil || channelID <= 0 || !perf_metrics_setting.GetSetting().Enabled {
 		return
 	}
@@ -192,6 +196,8 @@ type ChannelMetricSummary struct {
 }
 
 type ChannelMetricsResult struct {
+	RPM         []channelrpm.Status    `json:"rpm"`
+	RPMError    bool                   `json:"rpm_error"`
 	Enabled     bool                   `json:"enabled"`
 	WindowStart int64                  `json:"window_start"`
 	WindowEnd   int64                  `json:"window_end"`

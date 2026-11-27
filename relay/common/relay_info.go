@@ -56,6 +56,8 @@ type ResponsesUsageInfo struct {
 }
 
 type ChannelMeta struct {
+	RPMAdmissionID       string
+	RPMAdmitted          bool
 	ChannelType          int
 	ChannelId            int
 	ChannelIsMultiKey    bool

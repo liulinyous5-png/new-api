@@ -38,7 +38,17 @@ export type ChannelMetric = ChannelMetricCounts & {
   models: ChannelModelMetric[]
 }
 
+export type ChannelRPMStatus = {
+  channel_id: number
+  used: number
+  limit: number
+  skipped: number
+  models: { model: string; used: number; limit: number }[]
+}
+
 export type ChannelMetricsResponse = {
+  rpm?: ChannelRPMStatus[]
+  rpm_error?: boolean
   enabled: boolean
   window_start: number
   window_end: number

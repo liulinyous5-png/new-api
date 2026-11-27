@@ -208,6 +208,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		c.Request.Body = io.NopCloser(bodyStorage)
 
 		newAPIError = runRelayOnceWithCurrentContext(c, relayInfo, relayFormat)
+		if service.IsChannelRPMError(newAPIError) {
+			if service.SkipChannelRPM(c, channel.Id) {
+				retryParam.ResetRetryNextTry()
+				continue
+			}
+			break
+		}
 
 		if newAPIError == nil {
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
@@ -322,6 +329,9 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return nil, types.NewError(errors.New(i18n.T(c, i18n.MsgRelayRetryGetChannelFailed, map[string]any{"Group": selectGroup, "Model": info.OriginModelName, "Error": err.Error()})), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
 	if channel == nil {
+		if limited := service.LastChannelRPMError(c); limited != nil {
+			return nil, limited
+		}
 		return nil, types.NewError(errors.New(i18n.T(c, i18n.MsgRelayRetryNoAvailableChannel, map[string]any{"Group": selectGroup, "Model": info.OriginModelName})), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
 
@@ -442,6 +452,9 @@ func tryGroupFallbackAfterRetryExhausted(
 	relayInfo.LastError = nil
 
 	newAPIError := runRelayOnceWithCurrentContext(c, relayInfo, relayFormat)
+	if service.IsChannelRPMError(newAPIError) {
+		return true, newAPIError
+	}
 	if newAPIError == nil {
 		logger.LogInfo(c, fmt.Sprintf("group fallback succeeded: group=%s, channel_type=%d, fallback_channel_id=%d", lookupGroup, lastChannel.Type, fallbackChannel.Id))
 		relayInfo.LastError = nil
@@ -519,23 +532,41 @@ func RelayMidjourney(c *gin.Context) {
 	}
 
 	var mjErr *taskdto.MidjourneyResponse
-	switch relayInfo.RelayMode {
-	case relayconstant.RelayModeMidjourneyNotify:
-		mjErr = relay.RelayMidjourneyNotify(c)
-	case relayconstant.RelayModeMidjourneyTaskFetch, relayconstant.RelayModeMidjourneyTaskFetchByCondition:
-		mjErr = relay.RelayMidjourneyTask(c, relayInfo.RelayMode)
-	case relayconstant.RelayModeMidjourneyTaskImageSeed:
-		mjErr = relay.RelayMidjourneyTaskImageSeed(c)
-	case relayconstant.RelayModeSwapFace:
-		mjErr = relay.RelaySwapFace(c, relayInfo)
-	default:
-		mjErr = relay.RelayMidjourneySubmit(c, relayInfo)
+	for {
+		switch relayInfo.RelayMode {
+		case relayconstant.RelayModeMidjourneyNotify:
+			mjErr = relay.RelayMidjourneyNotify(c)
+		case relayconstant.RelayModeMidjourneyTaskFetch, relayconstant.RelayModeMidjourneyTaskFetchByCondition:
+			mjErr = relay.RelayMidjourneyTask(c, relayInfo.RelayMode)
+		case relayconstant.RelayModeMidjourneyTaskImageSeed:
+			mjErr = relay.RelayMidjourneyTaskImageSeed(c)
+		case relayconstant.RelayModeSwapFace:
+			mjErr = relay.RelaySwapFace(c, relayInfo)
+		default:
+			mjErr = relay.RelayMidjourneySubmit(c, relayInfo)
+		}
+		limited := service.LastChannelRPMError(c)
+		if limited == nil || mjErr == nil || mjErr.Code != limited.StatusCode || !service.SkipChannelRPM(c, c.GetInt("channel_id")) {
+			break
+		}
+		params := &service.RetryParam{Ctx: c, TokenGroup: relayInfo.TokenGroup, ModelName: relayInfo.OriginModelName, RequestPath: c.Request.URL.Path, Retry: common.GetPointer(0)}
+		channel, _, selectErr := service.CacheGetRandomSatisfiedChannel(params)
+		if selectErr != nil || channel == nil {
+			break
+		}
+		if setupErr := middleware.SetupContextForSelectedChannel(c, channel, relayInfo.OriginModelName); setupErr != nil {
+			mjErr = &taskdto.MidjourneyResponse{Code: 4, Description: setupErr.Error()}
+			break
+		}
 	}
 	//err = relayMidjourneySubmit(c, relayMode)
 	log.Println(mjErr)
 	if mjErr != nil {
 		policy.Successful = false
 		statusCode := http.StatusBadRequest
+		if limited := service.LastChannelRPMError(c); limited != nil && mjErr.Code == limited.StatusCode {
+			statusCode = limited.StatusCode
+		}
 		if mjErr.Code == 30 {
 			mjErr.Result = i18n.T(c, i18n.MsgRelayGroupSaturated)
 			statusCode = http.StatusTooManyRequests
@@ -754,7 +785,7 @@ func executeTaskSubmissionWith(
 			channel, channelErr = getChannel(c, relayInfo, retryParam)
 			if channelErr != nil {
 				logger.LogError(c, channelErr.Error())
-				taskErr = service.TaskErrorWrapperLocal(channelErr.Err, "get_channel_failed", channelErr.StatusCode)
+				taskErr = service.TaskErrorWrapperLocal(channelErr, string(channelErr.GetErrorCode()), channelErr.StatusCode)
 				break
 			}
 		}
@@ -775,6 +806,13 @@ func executeTaskSubmissionWith(
 
 		stage = "submit"
 		result, taskErr = runTaskSubmitAttempt(c, relayInfo, channel.Id, retryParam.GetRetry() == 0, submit)
+		if taskErr != nil && service.IsChannelRPMError(taskErr.Error) {
+			if relayInfo.LockedChannel == nil && service.SkipChannelRPM(c, channel.Id) {
+				retryParam.ResetRetryNextTry()
+				continue
+			}
+			break
+		}
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)

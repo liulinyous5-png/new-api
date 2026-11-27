@@ -92,3 +92,6 @@ channel.upstream_update_added_models: "新增模型範例（顯示 {{.Shown}}/{{
 channel.upstream_update_removed_models: "刪除模型範例（顯示 {{.Shown}}/{{.Total}}）：{{.Models}}"
 channel.upstream_update_failed_channels: "失敗管道 ID（顯示 {{.Shown}}/{{.Total}}）：{{.Ids}}"
 channel.upstream_update_more_omitted: "（其餘 {{.Count}} 個已省略）"
+
+rate_limit.channel_rpm: "渠道請求頻率已達上限，請稍後重試。"
+rate_limit.channel_rpm_unavailable: "渠道限流服務暫時不可用，請稍後重試。"

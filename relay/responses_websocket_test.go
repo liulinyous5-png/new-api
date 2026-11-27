@@ -15,12 +15,15 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	appdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	channelrpm "github.com/QuantumNous/new-api/pkg/channel_rpm"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -689,5 +692,42 @@ func TestResponsesWSErrorAttribution(t *testing.T) {
 			assert.Equal(t, tc.ambiguous, ambiguous)
 			assert.Equal(t, tc.controlError, controlError)
 		})
+	}
+}
+
+func TestLockedResponsesWSGenerationHonorsRPM(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	database := setupRelayChannelDB(t)
+	previousRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	previousRatios := ratio_setting.ModelRatio2JSONString()
+	previousFree := operation_setting.GetQuotaSetting().EnableFreeModelPreConsume
+	operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = false
+	t.Cleanup(func() {
+		common.RedisEnabled = previousRedis
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(previousRatios))
+		operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = previousFree
+	})
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"ws-rpm":0}`))
+	channel := &model.Channel{Id: int(time.Now().UnixNano()), Name: "ws-rpm", Key: "test", Status: 1, Type: 1, Models: "ws-rpm", Group: "default"}
+	limits := &dto.ChannelRPMLimits{Total: 1}
+	channel.SetSetting(dto.ChannelSettings{ResponsesWebSocketEnabled: true, RPM: limits})
+	require.NoError(t, database.Create(channel).Error)
+	decision, err := channelrpm.Try(context.Background(), channel.Id, "ws-rpm", limits, "previous-generation")
+	require.NoError(t, err)
+	require.True(t, decision.Allowed)
+	session := &responsesWSSession{lockedChannelID: channel.Id, lockedModel: "ws-rpm", lockedKey: "test", lockedGroup: "default", lockedContext: map[constant.ContextKey]any{constant.ContextKeyChannelBaseUrl: channel.GetBaseURL(), constant.ContextKeyChannelHeaderOverride: channel.GetHeaderOverride()}}
+	for range 2 {
+		create, _, err := normalizeResponsesWSTestMessage([]byte(`{"type":"response.create","model":"ws-rpm","input":"hi"}`))
+		require.NoError(t, err)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", strings.NewReader(string(create.Body)))
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		require.Nil(t, middleware.SetupContextForSelectedChannel(c, channel, "ws-rpm"))
+		service.GetChannelConstraints(c).AddPin(appdto.ChannelPin{ChannelId: channel.Id, Source: appdto.PinSourceToken, Rank: appdto.PinRankToken})
+		apiErr := session.runCall(c, &responsesWSCallState{}, create)
+		require.NotNil(t, apiErr)
+		assert.Equal(t, 429, apiErr.StatusCode, apiErr.Error())
+		assert.True(t, service.IsChannelRPMError(apiErr))
 	}
 }

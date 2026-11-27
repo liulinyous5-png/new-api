@@ -19,6 +19,8 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
+	channelrpm "github.com/QuantumNous/new-api/pkg/channel_rpm"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
@@ -976,4 +978,35 @@ func TestMantleCanceledRequestSkipsRetry(t *testing.T) {
 	var apiError *relaytypes.NewAPIError
 	require.ErrorAs(t, err, &apiError)
 	assert.True(t, relaytypes.IsSkipRetryError(apiError))
+}
+
+func TestAWSChannelRPMStopsEverySDKSendPath(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	previous := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = previous })
+	for _, tc := range []struct {
+		name    string
+		request any
+		handle  func(*gin.Context, *relaycommon.RelayInfo, *Adaptor) (*relaytypes.NewAPIError, *dto.Usage)
+	}{{"invoke", newAwsInvokeModelInput(), awsHandler}, {"stream", newAwsStreamInput(), awsStreamHandler}, {"nova", newAwsInvokeModelInput(), handleNovaRequest}} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := newAwsTestRelayInfo()
+			info.ChannelId = int(time.Now().UnixNano())
+			info.ChannelSetting.RPM = &dto.ChannelRPMLimits{Total: 1}
+			decision, err := channelrpm.Try(context.Background(), info.ChannelId, info.UpstreamModelName, info.ChannelSetting.RPM, "seed")
+			require.NoError(t, err)
+			require.True(t, decision.Allowed)
+			calls := 0
+			client := newAwsTestClient(awsHTTPClientFunc(func(*http.Request) (*http.Response, error) {
+				calls++
+				return nil, errors.New("unexpected upstream send")
+			}))
+			apiErr, usage := tc.handle(newAwsTestContext(httptest.NewRecorder(), context.Background()), info, &Adaptor{AwsClient: client, AwsReq: tc.request})
+			require.NotNil(t, apiErr)
+			assert.Equal(t, 429, apiErr.StatusCode)
+			assert.Nil(t, usage)
+			assert.Zero(t, calls)
+		})
+	}
 }

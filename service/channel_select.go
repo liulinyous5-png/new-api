@@ -360,6 +360,9 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			}
 		}
 		if channel == nil {
+			if limited := LastChannelRPMError(c); limited != nil {
+				return nil, selectGroup, &ChannelSelectError{StatusCode: limited.StatusCode, Code: limited.GetErrorCode(), Message: limited.Error()}
+			}
 			return nil, selectGroup, &ChannelSelectError{
 				StatusCode: http.StatusServiceUnavailable, Code: types.ErrorCodeModelNotFound, MessageID: i18n.MsgDistributorNoAvailableChannel,
 				Params: map[string]any{"Group": usingGroup, "Model": modelName}, NoAvailableChannel: true,

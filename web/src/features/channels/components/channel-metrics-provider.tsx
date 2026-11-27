@@ -25,11 +25,13 @@ import { combineChannelMetrics } from '../lib/channel-metrics'
 import type { Channel } from '../types'
 import { ChannelMetricsContext } from './channel-metrics-context'
 import { ChannelMetricsDialog } from './dialogs/channel-metrics-dialog'
+import { ChannelRPMDialog } from './dialogs/channel-rpm-dialog'
 
 export function ChannelMetricsProvider(props: {
   channels: Channel[]
   children: ReactNode
 }) {
+  const [selectedRPM, selectRPM] = useState<Channel | null>(null)
   const [minutes, setMinutes] = useState(5)
   const [selected, select] = useState<{ ids: number[]; name: string } | null>(
     null
@@ -50,6 +52,8 @@ export function ChannelMetricsProvider(props: {
       const results = await Promise.all(batches)
       return {
         ...results[0],
+        rpm: results.flatMap((result) => result.rpm ?? []),
+        rpm_error: results.some((result) => result.rpm_error),
         channels: results.flatMap((result) => result.channels ?? []),
       }
     },
@@ -65,6 +69,11 @@ export function ChannelMetricsProvider(props: {
       ),
     [query.data]
   )
+  const rpm = useMemo(
+    () =>
+      new Map((query.data?.rpm ?? []).map((item) => [item.channel_id, item])),
+    [query.data]
+  )
   const selectedMetrics = selected
     ? combineChannelMetrics(selected.ids.flatMap((id) => metrics.get(id) ?? []))
     : null
@@ -72,6 +81,8 @@ export function ChannelMetricsProvider(props: {
   return (
     <ChannelMetricsContext.Provider
       value={{
+        rpm,
+        selectRPM,
         minutes,
         setMinutes,
         data: query.data,
@@ -85,6 +96,12 @@ export function ChannelMetricsProvider(props: {
       }}
     >
       {props.children}
+      {selectedRPM && (
+        <ChannelRPMDialog
+          channel={selectedRPM}
+          onClose={() => selectRPM(null)}
+        />
+      )}
       {selected && selectedMetrics && (
         <ChannelMetricsDialog
           name={selected.name}

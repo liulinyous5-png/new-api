@@ -16,7 +16,11 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	channelrpm "github.com/QuantumNous/new-api/pkg/channel_rpm"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/claude"
 	"github.com/QuantumNous/new-api/relay/channel/openai"
@@ -26,6 +30,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -534,6 +539,85 @@ func TestClaudeStreamInterruptedDownstream(t *testing.T) {
 				assert.NotEmpty(t, recorder.Body.String(), "the write delivered part of an event before failing")
 				assert.NotContains(t, recorder.Body.String(), "message_start")
 			}
+		})
+	}
+}
+
+func TestRelayChannelRPMRoutesWithoutConsumingRetry(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		t.Run(strconv.FormatBool(cached), func(t *testing.T) {
+			previousDB, previousLog := model.DB, model.LOG_DB
+			previousRedis, previousCache, previousRetry, previousLogConsume := common.RedisEnabled, common.MemoryCacheEnabled, common.RetryTimes, common.LogConsumeEnabled
+			previousRatios := ratio_setting.ModelRatio2JSONString()
+			previousFree := operation_setting.GetQuotaSetting().EnableFreeModelPreConsume
+			operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = false
+			t.Cleanup(func() { operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = previousFree })
+			t.Cleanup(func() {
+				model.DB, model.LOG_DB = previousDB, previousLog
+				common.RedisEnabled, common.MemoryCacheEnabled, common.RetryTimes, common.LogConsumeEnabled = previousRedis, previousCache, previousRetry, previousLogConsume
+				require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(previousRatios))
+			})
+			db := setupModelListControllerTestDB(t)
+			require.NoError(t, i18n.Init())
+			require.NoError(t, db.AutoMigrate(&model.ChannelMetric{}, &model.Token{}))
+			common.RedisEnabled, common.MemoryCacheEnabled, common.RetryTimes, common.LogConsumeEnabled = false, cached, 0, false
+			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"rpm-route":0}`))
+			require.NoError(t, db.Create(&model.User{Id: 71, Username: "rpm-user", Group: "default", Quota: 1000000}).Error)
+			service.InitHttpClient()
+			var sent atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"id":"chatcmpl-test","object":"chat.completion","model":"mapped-rpm","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+			}))
+			defer upstream.Close()
+			setting := `{"rpm":{"total":1,"models":{"mapped-rpm":1}}}`
+			mapping := `{"rpm-route":"mapped-rpm"}`
+			first := model.Channel{Id: int(time.Now().UnixNano()), Name: "full", Type: 1, Key: "test", Status: 1, Group: "default", Models: "rpm-route", BaseURL: &upstream.URL, Setting: &setting, ModelMapping: &mapping, Priority: common.GetPointer(int64(10))}
+			second := first
+			second.Id++
+			second.Name = "available"
+			second.Priority = common.GetPointer(int64(5))
+			require.NoError(t, first.Insert())
+			require.NoError(t, second.Insert())
+			if cached {
+				model.InitChannelCache()
+			}
+			decision, err := channelrpm.Try(context.Background(), first.Id, "mapped-rpm", first.GetSetting().RPM, "seed")
+			require.NoError(t, err)
+			require.True(t, decision.Allowed)
+			request := func() (*httptest.ResponseRecorder, *gin.Context) {
+				w := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(w)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"rpm-route","messages":[{"role":"user","content":"hello"}]}`))
+				c.Request.Header.Set("Content-Type", "application/json")
+				common.SetContextKey(c, constant.ContextKeyOriginalModel, "rpm-route")
+				common.SetContextKey(c, constant.ContextKeyUserId, 71)
+				common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+				common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+				common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
+				common.SetContextKey(c, constant.ContextKeyUserQuota, 1000000)
+				require.Nil(t, middleware.SetupContextForSelectedChannel(c, &first, "rpm-route"))
+				Relay(c, types.RelayFormatOpenAI)
+				return w, c
+			}
+			response, c := request()
+			require.Equal(t, 200, response.Code, response.Body.String())
+			assert.Equal(t, int32(1), sent.Load())
+			assert.Equal(t, 1, service.RequestPolicy(c).Attempts)
+			assert.Empty(t, response.Header().Get("Retry-After"))
+			response, c = request()
+			assert.Equal(t, 429, response.Code, response.Body.String())
+			assert.Equal(t, int32(1), sent.Load(), "all-full requests must never reach upstream")
+			assert.Equal(t, 0, service.RequestPolicy(c).Attempts)
+			assert.NotEmpty(t, response.Header().Get("Retry-After"))
+			require.NoError(t, perfmetrics.FlushChannelMetrics())
+			var metrics []model.ChannelMetric
+			require.NoError(t, db.Where("channel_id IN ?", []int{first.Id, second.Id}).Find(&metrics).Error)
+			require.Len(t, metrics, 1)
+			assert.Equal(t, second.Id, metrics[0].ChannelID)
+			assert.Equal(t, "success", metrics[0].Result)
+			assert.Equal(t, int64(1), metrics[0].Count)
 		})
 	}
 }

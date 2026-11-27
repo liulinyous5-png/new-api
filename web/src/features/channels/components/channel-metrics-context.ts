@@ -20,10 +20,14 @@ import { createContext, useContext } from 'react'
 
 import type {
   ChannelMetric,
+  ChannelRPMStatus,
   ChannelMetricsResponse,
 } from '../lib/channel-metrics'
+import type { Channel } from '../types'
 
 export const ChannelMetricsContext = createContext<{
+  rpm: Map<number, ChannelRPMStatus>
+  selectRPM: (channel: Channel) => void
   minutes: number
   setMinutes: (minutes: number) => void
   data?: ChannelMetricsResponse

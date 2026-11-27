@@ -74,6 +74,7 @@ function ChannelCardComponent({
   const balanceCell = renderCell('balance')
   const responseCell = renderCell('response_time')
   const testCell = renderCell('test_time')
+  const rpmCell = renderCell('rpm')
   const createdCell = renderCell('created_time')
   const successRateCell = renderCell('success_rate')
 
@@ -162,6 +163,13 @@ function ChannelCardComponent({
           <dt className={labelClass}>{t('Success rate')}</dt>
           <dd className='min-w-0'>{successRateCell}</dd>
         </dl>
+
+        {!isTagRow && (
+          <dl className='flex items-center justify-between gap-3'>
+            <dt className={labelClass}>{t('RPM')}</dt>
+            <dd>{rpmCell}</dd>
+          </dl>
+        )}
 
         {!isTagRow && (
           <dl className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
