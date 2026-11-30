@@ -212,6 +212,36 @@ func SetRelayRouter(router *gin.Engine) {
 			controller.Relay(c, types.RelayFormatGemini)
 		})
 	}
+
+	// Vertex uses the same Gemini payload at project-scoped and express URLs.
+	// Normalize before authentication and model selection so these aliases use
+	// the same token checks, model restrictions and channel configuration.
+	for _, version := range []string{"v1", "v1beta1"} {
+		vertexRouter := router.Group("/" + version)
+		vertexRouter.Use(normalizeVertexGeminiRequest)
+		vertexRouter.Use(middleware.RouteTag("relay"), middleware.SystemPerformanceCheck(), middleware.TokenAuth(), middleware.ModelRequestRateLimit(), middleware.Distribute())
+		for _, path := range []string{"/projects/:project/locations/:location/publishers/google/models/:model", "/publishers/google/models/:model"} {
+			vertexRouter.POST(path, func(c *gin.Context) {
+				controller.Relay(c, types.RelayFormatGemini)
+			})
+		}
+	}
+}
+
+func normalizeVertexGeminiRequest(c *gin.Context) {
+	model, action, found := strings.Cut(c.Param("model"), ":")
+	if !found || model == "" || (action != "generateContent" && action != "streamGenerateContent") {
+		controller.RelayNotFound(c)
+		c.Abort()
+		return
+	}
+	originalPath, originalRawPath := c.Request.URL.Path, c.Request.URL.RawPath
+	c.Request.URL.Path = "/v1beta/models/" + model + ":" + action
+	c.Request.URL.RawPath = ""
+	defer func() {
+		c.Request.URL.Path, c.Request.URL.RawPath = originalPath, originalRawPath
+	}()
+	c.Next()
 }
 
 func registerMjRouterGroup(relayMjRouter *gin.RouterGroup) {

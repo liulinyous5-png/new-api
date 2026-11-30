@@ -23,9 +23,9 @@
         "totalTokenCount": 0,
         "thoughtsTokenCount": 0,
         "cachedContentTokenCount": 0,
-        "promptTokensDetails": null,
-        "toolUsePromptTokensDetails": null,
-        "candidatesTokensDetails": null
+        "promptTokensDetails": [],
+        "toolUsePromptTokensDetails": [],
+        "candidatesTokensDetails": []
       }
     },
     {
@@ -51,9 +51,9 @@
         "totalTokenCount": 0,
         "thoughtsTokenCount": 0,
         "cachedContentTokenCount": 0,
-        "promptTokensDetails": null,
-        "toolUsePromptTokensDetails": null,
-        "candidatesTokensDetails": null
+        "promptTokensDetails": [],
+        "toolUsePromptTokensDetails": [],
+        "candidatesTokensDetails": []
       }
     },
     {
@@ -75,9 +75,9 @@
         "totalTokenCount": 0,
         "thoughtsTokenCount": 0,
         "cachedContentTokenCount": 0,
-        "promptTokensDetails": null,
-        "toolUsePromptTokensDetails": null,
-        "candidatesTokensDetails": null
+        "promptTokensDetails": [],
+        "toolUsePromptTokensDetails": [],
+        "candidatesTokensDetails": []
       }
     }
   ],

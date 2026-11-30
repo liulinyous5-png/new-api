@@ -13,6 +13,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/relayconvert"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/tokenkit"
@@ -356,6 +357,13 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 	case types.RelayFormatGemini:
 		convertResult, err := service.ConvertResponse(c, info, types.RelayFormatGemini, &simpleResponse)
 		if err != nil {
+			return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
+		}
+		geminiResponse, ok := convertResult.Value.(*dto.GeminiChatResponse)
+		if !ok {
+			return nil, types.NewError(fmt.Errorf("expected Gemini response, got %T", convertResult.Value), types.ErrorCodeBadResponseBody)
+		}
+		if err := relayconvert.PreserveGeminiChatReasoning(geminiResponse, responseBody, info); err != nil {
 			return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
 		geminiRespStr, err := common.Marshal(convertResult.Value)

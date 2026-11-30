@@ -70,6 +70,9 @@ func handleGeminiFormat(c *gin.Context, data string, info *relaycommon.RelayInfo
 	if err != nil {
 		return err
 	}
+	if err := state.CaptureGeminiChatExtensions(common.StringToByteSlice(data)); err != nil {
+		return err
+	}
 	results, err := service.ConvertStreamResponseChunk(c, info, state, &streamResponse)
 	if err != nil {
 		return err
@@ -240,9 +243,15 @@ func HandleFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, lastStream
 			return
 		}
 		state.SetUsage(usage)
+		if err := state.CaptureGeminiChatExtensions(common.StringToByteSlice(lastStreamData)); err != nil {
+			info.StreamStatus.RecordError(err.Error())
+			common.SysLog(common.LogText("error converting final Gemini stream response: %s", err.Error()))
+			return
+		}
 
 		results, err := service.ConvertStreamResponseChunk(c, info, state, &streamResponse)
 		if err != nil {
+			info.StreamStatus.RecordError(err.Error())
 			common.SysLog(common.LogText("error converting final Gemini stream response: %s", err.Error()))
 			return
 		}
@@ -253,6 +262,7 @@ func HandleFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, lastStream
 
 		results, err = service.FinalizeStreamResponse(c, info, state)
 		if err != nil {
+			info.StreamStatus.RecordError(err.Error())
 			common.SysLog(common.LogText("error finalizing Gemini stream response: %s", err.Error()))
 			return
 		}

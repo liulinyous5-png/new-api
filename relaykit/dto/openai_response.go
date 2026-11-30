@@ -394,6 +394,11 @@ type IncompleteDetails struct {
 }
 
 type ResponsesOutput struct {
+	// Raw and EncryptedContent are populated only by the Gemini replay bridge.
+	// Native OpenAI handlers forward the original wire JSON without parsing EC
+	// or retaining a second copy of it.
+	Raw                 json.RawMessage                 `json:"-"`
+	EncryptedContent    *string                         `json:"-"`
 	Type                string                          `json:"type"`
 	ID                  string                          `json:"id"`
 	Status              string                          `json:"status"`

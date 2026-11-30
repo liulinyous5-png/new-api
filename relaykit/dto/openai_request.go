@@ -142,14 +142,14 @@ func (r GeneralOpenAIRequest) MarshalJSON() ([]byte, error) {
 		r.ThinkingBudget = nil
 	}
 
-	hasToolLoadingMessage := false
+	hasSpecialMessage := false
 	for _, message := range r.Messages {
-		if len(message.Tools) > 0 && message.Content == nil {
-			hasToolLoadingMessage = true
+		if (len(message.Tools) > 0 && message.Content == nil) || (message.GeminiReplay != nil && len(message.GeminiReplay.ChatReasoning) > 0) {
+			hasSpecialMessage = true
 			break
 		}
 	}
-	if !hasToolLoadingMessage {
+	if !hasSpecialMessage {
 		return kitutil.Marshal((*Alias)(&r))
 	}
 
@@ -166,6 +166,11 @@ func (r GeneralOpenAIRequest) MarshalJSON() ([]byte, error) {
 		var err error
 		if len(message.Tools) > 0 && message.Content == nil {
 			encoded, err = kitutil.Marshal(toolLoadingMessage{Message: message})
+		} else if message.GeminiReplay != nil && len(message.GeminiReplay.ChatReasoning) > 0 {
+			encoded, err = kitutil.Marshal(struct {
+				Message
+				ReasoningDetails []json.RawMessage `json:"reasoning_details"`
+			}{Message: message, ReasoningDetails: message.GeminiReplay.ChatReasoning})
 		} else {
 			encoded, err = kitutil.Marshal(message)
 		}
@@ -487,7 +492,15 @@ func (r *GeneralOpenAIRequest) ParseInput() []string {
 	return input
 }
 
+// GeminiReplay preserves opaque upstream history only for Gemini conversions.
+// It is allocated on demand; native OpenAI JSON cannot populate this state.
+type GeminiReplay struct {
+	ResponsesOutput []json.RawMessage
+	ChatReasoning   []json.RawMessage
+}
+
 type Message struct {
+	GeminiReplay     *GeminiReplay   `json:"-"`
 	Role             string          `json:"role"`
 	Content          any             `json:"content"`
 	Name             *string         `json:"name,omitempty"`

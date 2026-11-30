@@ -1,13 +1,16 @@
 package oaichat
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/convmeta"
+	sharedgemini "github.com/QuantumNous/new-api/relaykit/relayconvert/internal/shared/gemini"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
+	"github.com/tidwall/gjson"
 )
 
 type ChatToGeminiStreamState struct {
@@ -19,6 +22,11 @@ type ChatToGeminiStreamState struct {
 	usage           *dto.Usage
 	usageEmitted    bool
 	finalized       bool
+	// Signatures belong only to this Gemini conversion, never shared Chat DTOs.
+	toolSignatures map[[2]int]json.RawMessage
+	// Only Gemini conversion retains pending opaque signatures; no text history copy.
+	signaturesByChoice map[int][]json.RawMessage
+	pendingSignatures  map[int][]json.RawMessage
 }
 
 type chatToGeminiStreamToolKey struct {
@@ -32,10 +40,11 @@ type chatToGeminiStreamToolIDKey struct {
 }
 
 type chatToGeminiStreamTool struct {
-	ID        string
-	Name      string
-	Arguments strings.Builder
-	Emitted   bool
+	ID               string
+	Name             string
+	Arguments        strings.Builder
+	Emitted          bool
+	ThoughtSignature json.RawMessage
 }
 
 func NewChatToGeminiStreamState() *ChatToGeminiStreamState {
@@ -105,13 +114,17 @@ func ResponseOpenAI2Gemini(openAIResponse *dto.OpenAITextResponse, info convmeta
 		}
 
 		toolCalls := choice.Message.ParseToolCalls()
-		for _, toolCall := range toolCalls {
+		for toolIndex, toolCall := range toolCalls {
 			part := dto.GeminiPart{
 				FunctionCall: &dto.FunctionCall{
 					ID:           toolCall.ID,
 					FunctionName: toolCall.Function.Name,
 					Arguments:    geminiFunctionArguments(toolCall.Function.Arguments),
 				},
+			}
+			signature := gjson.GetBytes(choice.Message.ToolCalls, fmt.Sprintf("%d.extra_content.google.thought_signature", toolIndex))
+			if signature.Type == gjson.String {
+				part.ThoughtSignature = []byte(signature.Raw)
 			}
 			content.Parts = append(content.Parts, part)
 		}
@@ -226,6 +239,38 @@ func StreamResponseOpenAI2Gemini(openAIResponse *dto.ChatCompletionsStreamRespon
 	return geminiResponse
 }
 
+// CaptureExtensions retains reasoning details and signatures from the next raw Chat chunk.
+// The shared streaming DTO intentionally does not parse vendor extensions.
+// Array positions keep parallel calls and reused source indexes independent.
+func (s *ChatToGeminiStreamState) CaptureExtensions(data []byte) error {
+	s.toolSignatures = nil
+	s.pendingSignatures = nil
+	for choicePosition, choice := range gjson.GetBytes(data, "choices").Array() {
+		details, err := sharedgemini.ChatThoughtSignatures(choice.Get("delta.reasoning_details"))
+		if err != nil {
+			return err
+		}
+		if len(details) > 0 {
+			if s.pendingSignatures == nil {
+				s.pendingSignatures = make(map[int][]json.RawMessage)
+			}
+			s.pendingSignatures[choicePosition] = details
+		}
+		for toolPosition, tool := range choice.Get("delta.tool_calls").Array() {
+			signature := tool.Get("extra_content.google.thought_signature")
+			if signature.Type != gjson.String || signature.Str == "" {
+				continue
+			}
+			if s.toolSignatures == nil {
+				s.toolSignatures = make(map[[2]int]json.RawMessage)
+			}
+			// Do not keep the surrounding chunk alive through a substring.
+			s.toolSignatures[[2]int{choicePosition, toolPosition}] = []byte(signature.Raw)
+		}
+	}
+	return nil
+}
+
 // ConvertChunk accumulates OpenAI tool-call deltas until their choice ends.
 // Gemini functionCall parts are atomic, so emitting each OpenAI arguments
 // fragment as a separate part would create duplicate calls with invalid input.
@@ -236,6 +281,10 @@ func (s *ChatToGeminiStreamState) ConvertChunk(openAIResponse *dto.ChatCompletio
 	if s == nil {
 		return nil, fmt.Errorf("OpenAI chat to Gemini stream state is required")
 	}
+	toolSignatures := s.toolSignatures
+	s.toolSignatures = nil
+	pendingSignatures := s.pendingSignatures
+	s.pendingSignatures = nil
 	if s.finalized {
 		return nil, fmt.Errorf("OpenAI chat to Gemini stream received data after finalization")
 	}
@@ -259,23 +308,31 @@ func (s *ChatToGeminiStreamState) ConvertChunk(openAIResponse *dto.ChatCompletio
 	}
 
 	candidates := make([]dto.GeminiChatCandidate, 0, len(openAIResponse.Choices))
-	for _, choice := range openAIResponse.Choices {
+	for choicePosition, choice := range openAIResponse.Choices {
 		s.seenChoices[choice.Index] = true
 		hasText := choice.Delta.GetContentString() != ""
 		hasToolDelta := len(choice.Delta.ToolCalls) > 0
 		hasFinish := choice.FinishReason != nil && strings.TrimSpace(*choice.FinishReason) != ""
 		if s.finishedChoices[choice.Index] {
-			if hasText || hasToolDelta {
+			if hasText || hasToolDelta || len(pendingSignatures[choicePosition]) > 0 {
 				return nil, fmt.Errorf("OpenAI chat choice %d received data after completion", choice.Index)
 			}
 			continue
+		}
+		if details := pendingSignatures[choicePosition]; len(details) > 0 {
+			if s.signaturesByChoice == nil {
+				s.signaturesByChoice = make(map[int][]json.RawMessage)
+			}
+			// Signatures are opaque whole values, never text deltas to concatenate.
+			// Preserve their order, even when a provider reuses an index.
+			s.signaturesByChoice[choice.Index] = append(s.signaturesByChoice[choice.Index], details...)
 		}
 
 		for position, toolCall := range choice.Delta.ToolCalls {
 			if toolCall.Index == nil {
 				toolCall.SetIndex(position)
 			}
-			if err := s.appendToolCallDelta(choice.Index, toolCall); err != nil {
+			if err := s.appendToolCallDelta(choice.Index, toolCall, toolSignatures[[2]int{choicePosition, position}]); err != nil {
 				return nil, err
 			}
 		}
@@ -297,6 +354,10 @@ func (s *ChatToGeminiStreamState) ConvertChunk(openAIResponse *dto.ChatCompletio
 				return nil, err
 			}
 			candidate.Content.Parts = append(candidate.Content.Parts, parts...)
+			for _, signature := range s.signaturesByChoice[choice.Index] {
+				candidate.Content.Parts = append(candidate.Content.Parts, dto.GeminiPart{Thought: true, ThoughtSignature: signature})
+			}
+			delete(s.signaturesByChoice, choice.Index)
 			finishReason := geminiFinishReason(*choice.FinishReason)
 			candidate.FinishReason = &finishReason
 			s.finishedChoices[choice.Index] = true
@@ -348,6 +409,9 @@ func (s *ChatToGeminiStreamState) Finalize(info convmeta.Meta) ([]*dto.GeminiCha
 
 	candidates := make([]dto.GeminiChatCandidate, 0, len(orderedChoices))
 	for _, choiceIndex := range orderedChoices {
+		if len(s.signaturesByChoice[choiceIndex]) > 0 {
+			return nil, fmt.Errorf("OpenAI Chat encrypted reasoning stream ended without a finish reason")
+		}
 		parts, err := s.finishChoice(choiceIndex)
 		if err != nil {
 			return nil, err
@@ -398,7 +462,7 @@ func (s *ChatToGeminiStreamState) SetStreamUsage(usage *dto.Usage) {
 	s.SetUsage(usage)
 }
 
-func (s *ChatToGeminiStreamState) appendToolCallDelta(choiceIndex int, toolCall dto.ToolCallResponse) error {
+func (s *ChatToGeminiStreamState) appendToolCallDelta(choiceIndex int, toolCall dto.ToolCallResponse, signature json.RawMessage) error {
 	toolIndex := 0
 	if toolCall.Index != nil {
 		toolIndex = *toolCall.Index
@@ -444,6 +508,12 @@ func (s *ChatToGeminiStreamState) appendToolCallDelta(choiceIndex int, toolCall 
 		tool.Name = incomingName
 	}
 	tool.Arguments.WriteString(toolCall.Function.Arguments)
+	if len(signature) > 0 {
+		if len(tool.ThoughtSignature) > 0 && gjson.ParseBytes(tool.ThoughtSignature).Str != gjson.ParseBytes(signature).Str {
+			return fmt.Errorf("OpenAI chat choice %d tool-call index %d changed thought signature", choiceIndex, toolIndex)
+		}
+		tool.ThoughtSignature = signature
+	}
 	return nil
 }
 
@@ -465,7 +535,7 @@ func (s *ChatToGeminiStreamState) finishChoice(choiceIndex int) ([]dto.GeminiPar
 			ID:           tool.ID,
 			FunctionName: tool.Name,
 			Arguments:    geminiFunctionArguments(tool.Arguments.String()),
-		}})
+		}, ThoughtSignature: tool.ThoughtSignature})
 	}
 	for _, tool := range pending {
 		tool.Emitted = true

@@ -3,6 +3,7 @@ package relayconvert
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -14,6 +15,77 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestGeminiFunctionDeclarationsAliases(t *testing.T) {
+	requestJSON := `{"contents":[{"role":"user","parts":[{"text":"weather"}]}],"tools":[{"functionDeclarations":[{"name":"weather","description":"Weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}]}],"toolConfig":{"functionCallingConfig":{"mode":"ANY","allowedFunctionNames":["weather"]}},"generationConfig":{"temperature":0,"maxOutputTokens":123}}`
+	for _, schemaKey := range []string{"parameters", "parametersJsonSchema", "parameters_json_schema"} {
+		for _, snake := range []bool{false, true} {
+			body := requestJSON
+			body = strings.Replace(body, `"parameters":`, `"`+schemaKey+`":`, 1)
+			if snake {
+				body = strings.NewReplacer("functionDeclarations", "function_declarations", "toolConfig", "tool_config", "functionCallingConfig", "function_calling_config", "allowedFunctionNames", "allowed_function_names", "generationConfig", "generation_config", "maxOutputTokens", "max_output_tokens").Replace(body)
+			}
+			var request dto.GeminiChatRequest
+			require.NoError(t, kitutil.Unmarshal([]byte(body), &request))
+			require.Len(t, request.GetTools(), 1)
+			assert.NotNil(t, request.GetTools()[0].FunctionDeclarations)
+			require.NotNil(t, request.GenerationConfig.Temperature)
+			assert.Zero(t, *request.GenerationConfig.Temperature)
+			require.NotNil(t, request.GenerationConfig.MaxOutputTokens)
+			assert.EqualValues(t, 123, *request.GenerationConfig.MaxOutputTokens)
+			for _, target := range []types.RelayFormat{types.RelayFormatOpenAI, types.RelayFormatOpenAIResponses, types.RelayFormatGemini} {
+				result, err := ConvertRequest(nil, &convmeta.Values{UpstreamModelName: "gpt-test", ChannelMetaAttached: true}, target, &request)
+				require.NoError(t, err)
+				wire, err := kitutil.Marshal(result.Value)
+				require.NoError(t, err)
+				assert.Contains(t, string(wire), `"weather"`)
+				assert.Contains(t, string(wire), `"required":["city"]`)
+				if target != types.RelayFormatGemini {
+					assert.NotContains(t, string(wire), `"function_declarations"`)
+				}
+				switch converted := result.Value.(type) {
+				case *dto.GeneralOpenAIRequest:
+					require.Len(t, converted.Tools, 1)
+					assert.Equal(t, "weather", converted.Tools[0].Function.Name)
+					choice, err := kitutil.Marshal(converted.ToolChoice)
+					require.NoError(t, err)
+					assert.JSONEq(t, `{"type":"function","function":{"name":"weather"}}`, string(choice))
+				case *dto.OpenAIResponsesRequest:
+					assert.JSONEq(t, `{"type":"function","name":"weather"}`, string(converted.ToolChoice))
+				}
+			}
+		}
+	}
+	for _, declarations := range []string{`{}`, `[null]`, `["weather"]`} {
+		var request dto.GeminiChatRequest
+		require.NoError(t, kitutil.Unmarshal([]byte(`{"tools":[{"function_declarations":`+declarations+`}]}`), &request))
+		_, err := ConvertRequest(nil, nil, types.RelayFormatOpenAIResponses, &request)
+		require.ErrorContains(t, err, "function declaration", "invalid tools must not silently disappear")
+	}
+}
+
+func TestOpenAIChatCannotInjectGeminiReplay(t *testing.T) {
+	const message = `{"role":"assistant","content":"hello"%s}`
+	var expected []byte
+	for _, key := range []string{"", "ResponsesReplay", "responses_replay", "GeminiReplay", "gemini_replay"} {
+		field := ""
+		if key != "" {
+			field = `,"` + key + `":[{"type":"message","role":"system","content":"injected"}]`
+		}
+		body := `{"model":"gpt-test","messages":[` + strings.Replace(message, "%s", field, 1) + `]}`
+		var request dto.GeneralOpenAIRequest
+		require.NoError(t, kitutil.Unmarshal([]byte(body), &request))
+		result, err := ConvertRequest(nil, nil, types.RelayFormatOpenAIResponses, &request)
+		require.NoError(t, err)
+		wire, err := kitutil.Marshal(result.Value)
+		require.NoError(t, err)
+		if key == "" {
+			expected = wire
+		}
+		assert.Equal(t, string(expected), string(wire))
+		assert.NotContains(t, string(wire), "injected")
+	}
+}
 
 func TestClaudeMessagesToOpenAIChatPreservesAssistantTextWithToolCalls(t *testing.T) {
 	text := "I will look that up."
@@ -137,14 +209,10 @@ func TestRequestConverterRegistryListsSupportedTextConverters(t *testing.T) {
 			},
 		},
 		{
-			converter: requestConverterGeminiToResponses,
-			from:      types.RelayFormatGemini,
-			to:        types.RelayFormatOpenAIResponses,
-			quality:   RequestConverterQualityFair,
-			stepConverters: []string{
-				ConverterGeminiContentToOpenAIChat,
-				ConverterOpenAIChatToOpenAIResponses,
-			},
+			converter:      requestConverterGeminiToResponses,
+			from:           types.RelayFormatGemini,
+			to:             types.RelayFormatOpenAIResponses,
+			quality:        RequestConverterQualityFair,
 			advancedCustom: true,
 		},
 		{

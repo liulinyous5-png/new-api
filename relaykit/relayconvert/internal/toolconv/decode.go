@@ -532,25 +532,35 @@ func decodeGeminiDefinitions(raw json.RawMessage) ([]Definition, error) {
 		return nil, err
 	}
 	definitions := make([]Definition, 0)
-	if _, ok := tool["functionDeclarations"].([]any); ok {
-		var declarations struct {
-			FunctionDeclarations []json.RawMessage `json:"functionDeclarations"`
+	declarationsRaw := kitutil.ObjectMember(raw, "functionDeclarations")
+	if snake := kitutil.ObjectMember(raw, "function_declarations"); snake != nil {
+		declarationsRaw = snake
+	}
+	if declarationsRaw != nil {
+		var declarations []json.RawMessage
+		if err := kitutil.Unmarshal(declarationsRaw, &declarations); err != nil {
+			return nil, fmt.Errorf("invalid function declarations: %w", err)
 		}
-		if err := kitutil.Unmarshal(raw, &declarations); err != nil {
-			return nil, err
-		}
-		for _, declaration := range declarations.FunctionDeclarations {
+		for _, declaration := range declarations {
 			var function map[string]any
-			if err := kitutil.Unmarshal(declaration, &function); err != nil || function == nil {
-				continue
+			if err := kitutil.Unmarshal(declaration, &function); err != nil {
+				return nil, fmt.Errorf("invalid function declaration: %w", err)
+			}
+			if function == nil {
+				return nil, fmt.Errorf("function declaration must be an object")
 			}
 			parametersKey := "parameters"
 			parametersJSONSchema, hasParametersJSONSchema := function["parametersJsonSchema"]
+			jsonSchemaKey := "parametersJsonSchema"
+			if snake, present := function["parameters_json_schema"]; present {
+				parametersJSONSchema, hasParametersJSONSchema = snake, true
+				jsonSchemaKey = "parameters_json_schema"
+			}
 			if function["parameters"] != nil && hasParametersJSONSchema && parametersJSONSchema != nil {
 				return nil, fmt.Errorf("function %q declares both parameters and parametersJsonSchema", strings.TrimSpace(kitutil.Interface2String(function["name"])))
 			}
 			if function["parameters"] == nil && hasParametersJSONSchema {
-				parametersKey = "parametersJsonSchema"
+				parametersKey = jsonSchemaKey
 			}
 			functionRaw, err := rawJSON(map[string]any{"functionDeclarations": []json.RawMessage{declaration}})
 			if err != nil {
@@ -574,7 +584,7 @@ func decodeGeminiDefinitions(raw json.RawMessage) ([]Definition, error) {
 		var kind Kind
 		var nativeType string
 		switch key {
-		case "functionDeclarations":
+		case "functionDeclarations", "function_declarations":
 			continue
 		case "googleSearch":
 			kind, nativeType = KindWebSearch, "googleSearch"

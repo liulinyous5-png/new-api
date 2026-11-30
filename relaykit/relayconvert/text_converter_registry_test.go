@@ -71,14 +71,11 @@ func TestLookupBuiltinTextConverters(t *testing.T) {
 			respAlias: responseConverterGeminiToClaude,
 		},
 		{
-			id:      requestConverterGeminiToResponses,
-			from:    types.RelayFormatGemini,
-			to:      types.RelayFormatOpenAIResponses,
-			quality: TextConverterQualityFair,
-			reqSteps: []string{
-				ConverterGeminiContentToOpenAIChat,
-				ConverterOpenAIChatToOpenAIResponses,
-			},
+			id:        requestConverterGeminiToResponses,
+			from:      types.RelayFormatGemini,
+			to:        types.RelayFormatOpenAIResponses,
+			quality:   TextConverterQualityFair,
+			reqDirect: true,
 			respSteps: []string{
 				ConverterGeminiContentToOpenAIChat,
 				ConverterOpenAIChatToOpenAIResponses,
@@ -96,16 +93,14 @@ func TestLookupBuiltinTextConverters(t *testing.T) {
 			streamDirect: true,
 		},
 		{
-			id:        ConverterOpenAIResponsesToGemini,
-			from:      types.RelayFormatOpenAIResponses,
-			to:        types.RelayFormatGemini,
-			quality:   TextConverterQualityFair,
-			reqDirect: true,
-			respSteps: []string{
-				ConverterOpenAIResponsesToOpenAIChat,
-				ConverterOpenAIChatToGeminiContent,
-			},
-			respAlias: responseConverterResponsesToGemini,
+			id:           ConverterOpenAIResponsesToGemini,
+			from:         types.RelayFormatOpenAIResponses,
+			to:           types.RelayFormatGemini,
+			quality:      TextConverterQualityFair,
+			reqDirect:    true,
+			respDirect:   true,
+			streamDirect: true,
+			respAlias:    responseConverterResponsesToGemini,
 		},
 	}
 

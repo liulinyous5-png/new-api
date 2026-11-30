@@ -1,0 +1,804 @@
+{
+  "counts": {
+    "read": 3587939,
+    "unique_selected": 3587871,
+    "included": 3587871,
+    "stream_errors_included": 25402,
+    "duplicates": 68
+  },
+  "totals": {
+    "selected_quota": 574854488170,
+    "included_quota": 574854488170,
+    "stream_errors_included_quota": 2653772391
+  },
+  "warnings": {
+    "missing_reasoning_tokens": 3587871,
+    "missing_cache_5m_tokens": 3587871,
+    "missing_cache_1h_tokens": 3587871,
+    "success_not_explicitly_confirmed": 25402,
+    "included_stream_errors": 25402,
+    "estimated_usage": 42239,
+    "tool_surcharges_in_quota": 282
+  },
+  "dates": {
+    "2026-11-23": {
+      "unique_selected": 38990,
+      "included": 38990,
+      "included_quota": 5661189108,
+      "cost_usd": "6172.1164356",
+      "stream_errors_included": 290,
+      "stream_errors_included_quota": 30990804
+    },
+    "2026-11-24": {
+      "unique_selected": 40142,
+      "included": 40142,
+      "included_quota": 5239434944,
+      "cost_usd": "6886.6702752",
+      "stream_errors_included": 278,
+      "stream_errors_included_quota": 46729034
+    },
+    "2026-11-25": {
+      "unique_selected": 8504,
+      "included": 8504,
+      "included_quota": 1265895173,
+      "cost_usd": "2090.0929641",
+      "stream_errors_included": 186,
+      "stream_errors_included_quota": 26117918
+    },
+    "2026-11-26": {
+      "unique_selected": 2478578,
+      "included": 2478578,
+      "included_quota": 463538170765,
+      "cost_usd": "849408.0849321",
+      "stream_errors_included": 21072,
+      "stream_errors_included_quota": 2158154698
+    },
+    "2026-11-27": {
+      "unique_selected": 904341,
+      "included": 904341,
+      "included_quota": 82044326807,
+      "cost_usd": "164088.6529212",
+      "stream_errors_included": 2920,
+      "stream_errors_included_quota": 278810635
+    },
+    "2026-11-28": {
+      "unique_selected": 117316,
+      "included": 117316,
+      "included_quota": 17105471373,
+      "cost_usd": "34210.9427186",
+      "stream_errors_included": 656,
+      "stream_errors_included_quota": 112969302
+    }
+  },
+  "missing_dates": [],
+  "sources": [
+    {
+      "file": "/Users/linyous/Downloads/vertex-11.30.csv",
+      "bytes": 1952618834,
+      "counts": {
+        "read": 1395846,
+        "included": 1395846,
+        "stream_errors_included": 4421
+      }
+    },
+    {
+      "file": "/Users/linyous/Downloads/vertex-11.30-2.csv",
+      "bytes": 3134419524,
+      "counts": {
+        "read": 2192093,
+        "duplicates": 68,
+        "included": 2192025,
+        "stream_errors_included": 20981
+      }
+    }
+  ],
+  "cost_usd": "1062856.5602468",
+  "quota_cost_usd": "1149708.97634",
+  "price_overrides": {
+    "gemini-4-carbon": {
+      "input": "2",
+      "output": "10",
+      "cache": "0.1"
+    }
+  },
+  "repricing": {
+    "gemini-4-carbon": {
+      "calls": 470410,
+      "original_cost_usd": "218961.923498",
+      "cost_usd": "132109.5074048",
+      "tool_fee_usd": "0"
+    }
+  },
+  "quota_per_unit": "500000",
+  "timezone": "Asia/Shanghai",
+  "filters": {
+    "username": "mrpoola",
+    "group": "vertex_gemini",
+    "start": null,
+    "end_exclusive": null,
+    "stream_errors": "charged"
+  },
+  "input_semantics": "inclusive",
+  "profiles": [
+    {
+      "id": "334df51820e3",
+      "model": "gemini-4-argon",
+      "tier": "standard",
+      "expression": "tier(\"standard\", p * 2 + cr * 0.1 + ai * 2 + c * 10)",
+      "prices": {
+        "p": "2",
+        "cr": "0.1",
+        "ai": "2",
+        "c": "10"
+      },
+      "group_ratio": "1",
+      "user_group_ratio": "-1"
+    },
+    {
+      "id": "935a0d4e408e",
+      "model": "gemini-4-carbon",
+      "tier": "base",
+      "expression": "tier(\"base\", p * 4 + c * 20 + cr * 0.2)",
+      "prices": {
+        "p": "4",
+        "c": "20",
+        "cr": "0.2"
+      },
+      "group_ratio": "1",
+      "user_group_ratio": "-1"
+    },
+    {
+      "id": "7faa27c3fcd5",
+      "model": "gemini-4-neon",
+      "tier": "base",
+      "expression": "tier(\"base\", p * 3 + c * 15 + cr * 0.15)",
+      "prices": {
+        "p": "3",
+        "c": "15",
+        "cr": "0.15"
+      },
+      "group_ratio": "1",
+      "user_group_ratio": "-1"
+    },
+    {
+      "id": "4e550f88f939",
+      "model": "gemini-4-carbon",
+      "tier": "base",
+      "expression": "tier(\"base\", p * 2 + c * 10 + cr * 0.1)",
+      "prices": {
+        "p": "2",
+        "c": "10",
+        "cr": "0.1"
+      },
+      "group_ratio": "1",
+      "user_group_ratio": "-1"
+    }
+  ],
+  "actual_first_time": "2026-11-23T12:33:54+08:00",
+  "actual_last_time": "2026-11-28T12:47:31+08:00",
+  "success_calls": 3562469,
+  "detail_rows": [
+    {
+      "date": "2026-11-23",
+      "model": "gemini-4-argon",
+      "profile_id": "334df51820e3",
+      "source_tier": "standard",
+      "display_sku": "default",
+      "included": 8150,
+      "success": 8149,
+      "quota": 116102181,
+      "independent_cost_usd": "232.204362",
+      "failed_charged": 1,
+      "cost_usd": "232.204362",
+      "original_cost_usd": "232.204362",
+      "tool_fee_usd": "0",
+      "tokens": [
+        90575779,
+        4434043,
+        67013789,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-23",
+      "model": "gemini-4-carbon",
+      "profile_id": "935a0d4e408e",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 24149,
+      "success": 23908,
+      "quota": 5150261204,
+      "independent_cost_usd": "5150.2606276",
+      "failed_charged": 241,
+      "cost_usd": "5150.2606276",
+      "original_cost_usd": "10300.522408",
+      "tool_fee_usd": "0",
+      "tokens": [
+        2045439813,
+        84013970,
+        2192413016,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-23",
+      "model": "gemini-4-neon",
+      "profile_id": "7faa27c3fcd5",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 6691,
+      "success": 6643,
+      "quota": 394825723,
+      "independent_cost_usd": "789.651446",
+      "failed_charged": 48,
+      "cost_usd": "789.651446",
+      "original_cost_usd": "789.651446",
+      "tool_fee_usd": "0",
+      "tokens": [
+        142282278,
+        21350209,
+        283669939,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "3",
+        "15",
+        "0.15",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-24",
+      "model": "gemini-4-argon",
+      "profile_id": "334df51820e3",
+      "source_tier": "standard",
+      "display_sku": "default",
+      "included": 4361,
+      "success": 4342,
+      "quota": 71422696,
+      "independent_cost_usd": "142.845392",
+      "failed_charged": 19,
+      "cost_usd": "142.845392",
+      "original_cost_usd": "142.845392",
+      "tool_fee_usd": "0",
+      "tokens": [
+        47765913,
+        3902458,
+        82888643,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-24",
+      "model": "gemini-4-carbon",
+      "profile_id": "935a0d4e408e",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 10968,
+      "success": 10878,
+      "quota": 3592199228,
+      "independent_cost_usd": "3592.1988432",
+      "failed_charged": 90,
+      "cost_usd": "3592.1988432",
+      "original_cost_usd": "7184.398456",
+      "tool_fee_usd": "0",
+      "tokens": [
+        1345579421,
+        65203823,
+        2490017712,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-24",
+      "model": "gemini-4-neon",
+      "profile_id": "7faa27c3fcd5",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 24813,
+      "success": 24644,
+      "quota": 1575813020,
+      "independent_cost_usd": "3151.626040",
+      "failed_charged": 169,
+      "cost_usd": "3151.626040",
+      "original_cost_usd": "3151.62604",
+      "tool_fee_usd": "0",
+      "tokens": [
+        562333087,
+        80028395,
+        1761319620,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "3",
+        "15",
+        "0.15",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-25",
+      "model": "gemini-4-argon",
+      "profile_id": "334df51820e3",
+      "source_tier": "standard",
+      "display_sku": "default",
+      "included": 2,
+      "success": 2,
+      "quota": 30255,
+      "independent_cost_usd": "0.060510",
+      "cost_usd": "0.060510",
+      "original_cost_usd": "0.06051",
+      "tool_fee_usd": "0",
+      "tokens": [
+        28200,
+        411,
+        0,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-25",
+      "model": "gemini-4-carbon",
+      "profile_id": "935a0d4e408e",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 1326,
+      "success": 1317,
+      "quota": 441697376,
+      "independent_cost_usd": "441.6973701",
+      "failed_charged": 9,
+      "cost_usd": "441.6973701",
+      "original_cost_usd": "883.394752",
+      "tool_fee_usd": "0",
+      "tokens": [
+        185506916,
+        6949932,
+        11842181,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-25",
+      "model": "gemini-4-neon",
+      "profile_id": "7faa27c3fcd5",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 7176,
+      "success": 6999,
+      "quota": 824167542,
+      "independent_cost_usd": "1648.335084",
+      "failed_charged": 177,
+      "cost_usd": "1648.335084",
+      "original_cost_usd": "1648.335084",
+      "tool_fee_usd": "0",
+      "tokens": [
+        443093481,
+        20685450,
+        58469929,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "3",
+        "15",
+        "0.15",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-26",
+      "model": "gemini-4-argon",
+      "profile_id": "334df51820e3",
+      "source_tier": "standard",
+      "display_sku": "default",
+      "included": 337122,
+      "success": 337098,
+      "quota": 6234806323,
+      "independent_cost_usd": "12469.612646",
+      "failed_charged": 24,
+      "cost_usd": "12469.612646",
+      "original_cost_usd": "12469.612646",
+      "tool_fee_usd": "0",
+      "tokens": [
+        3313814605,
+        530609224,
+        4134756629,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-26",
+      "model": "gemini-4-carbon",
+      "profile_id": "935a0d4e408e",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 354707,
+      "success": 354545,
+      "quota": 77668250541,
+      "independent_cost_usd": "77668.2444841",
+      "failed_charged": 162,
+      "cost_usd": "77668.2444841",
+      "original_cost_usd": "155336.501082",
+      "tool_fee_usd": "0",
+      "tokens": [
+        33378954193,
+        1002397810,
+        8863579981,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-26",
+      "model": "gemini-4-neon",
+      "profile_id": "7faa27c3fcd5",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 1786749,
+      "success": 1765863,
+      "quota": 379635113901,
+      "independent_cost_usd": "759270.227802",
+      "failed_charged": 20886,
+      "cost_usd": "759270.227802",
+      "original_cost_usd": "759270.227802",
+      "tool_fee_usd": "0",
+      "tokens": [
+        170741763558,
+        15898650703,
+        57097025359,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "3",
+        "15",
+        "0.15",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-27",
+      "model": "gemini-4-argon",
+      "profile_id": "334df51820e3",
+      "source_tier": "standard",
+      "display_sku": "default",
+      "included": 139699,
+      "success": 139671,
+      "quota": 5581913519,
+      "independent_cost_usd": "11163.827038",
+      "failed_charged": 28,
+      "cost_usd": "11163.827038",
+      "original_cost_usd": "11163.827038",
+      "tool_fee_usd": "0",
+      "tokens": [
+        3453496522,
+        401104330,
+        2310243304,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-27",
+      "model": "gemini-4-carbon",
+      "profile_id": "4e550f88f939",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 71135,
+      "success": 71067,
+      "quota": 20608460508,
+      "independent_cost_usd": "41216.9203232",
+      "failed_charged": 68,
+      "cost_usd": "41216.9203232",
+      "original_cost_usd": "41216.921016",
+      "tool_fee_usd": "0",
+      "tokens": [
+        17969844879,
+        483501587,
+        4422146952,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-27",
+      "model": "gemini-4-neon",
+      "profile_id": "7faa27c3fcd5",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 693507,
+      "success": 690683,
+      "quota": 55853952780,
+      "independent_cost_usd": "111707.905560",
+      "failed_charged": 2824,
+      "cost_usd": "111707.905560",
+      "original_cost_usd": "111707.90556",
+      "tool_fee_usd": "0",
+      "tokens": [
+        9906753419,
+        4953182750,
+        51264968473,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "3",
+        "15",
+        "0.15",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-28",
+      "model": "gemini-4-argon",
+      "profile_id": "334df51820e3",
+      "source_tier": "standard",
+      "display_sku": "default",
+      "included": 27634,
+      "success": 27634,
+      "quota": 217200961,
+      "independent_cost_usd": "434.401922",
+      "cost_usd": "434.401922",
+      "original_cost_usd": "434.401922",
+      "tool_fee_usd": "0",
+      "tokens": [
+        87743112,
+        25456569,
+        29777600,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-28",
+      "model": "gemini-4-carbon",
+      "profile_id": "4e550f88f939",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 8125,
+      "success": 8083,
+      "quota": 2020092892,
+      "independent_cost_usd": "4040.1857566",
+      "failed_charged": 42,
+      "cost_usd": "4040.1857566",
+      "original_cost_usd": "4040.185784",
+      "tool_fee_usd": "0",
+      "tokens": [
+        687244816,
+        264899966,
+        166964646,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "2",
+        "10",
+        "0.1",
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "date": "2026-11-28",
+      "model": "gemini-4-neon",
+      "profile_id": "7faa27c3fcd5",
+      "source_tier": "base",
+      "display_sku": "default",
+      "included": 81557,
+      "success": 80943,
+      "quota": 14868177520,
+      "independent_cost_usd": "29736.355040",
+      "failed_charged": 614,
+      "cost_usd": "29736.355040",
+      "original_cost_usd": "29736.35504",
+      "tool_fee_usd": "0",
+      "tokens": [
+        1498367514,
+        1630836733,
+        5191191522,
+        null,
+        null,
+        null
+      ],
+      "rates": [
+        "3",
+        "15",
+        "0.15",
+        null,
+        null,
+        null
+      ]
+    }
+  ],
+  "supplier": "TALENT TECH GLOBAL LIMITED",
+  "template_sku": "default",
+  "discount_applied": false,
+  "output_headers": [
+    "日期",
+    "供应商主体名称",
+    "官方模型名称",
+    "渠道来源",
+    "计费类型",
+    "计费sku项",
+    "成功调用次数",
+    "输入tokens",
+    "输入tokens单价",
+    "输出tokens",
+    "输出tokens单价",
+    "缓存tokens",
+    "缓存tokens单价",
+    "思考tokens",
+    "思考tokens单价",
+    "5m缓存创建tokens",
+    "5m缓存创建tokens单价",
+    "1h缓存创建tokens",
+    "1h缓存创建tokens单价",
+    "消耗成本",
+    "货币单位"
+  ],
+  "coverage_note": "仅汇总该 CSV 中实际存在的日志，不将缺失日期视为零消费",
+  "billing_note": "gemini-4-carbon 沿用输入 2、输出 10、缓存 0.1 USD/百万 tokens；其余模型按日志 quota 汇总，计入已扣费流式失败",
+  "raw_counts": {
+    "read": 3587939,
+    "duplicate_ids": 68
+  },
+  "raw_dates": {
+    "2026-11-23": 38990,
+    "2026-11-24": 40142,
+    "2026-11-25": 8504,
+    "2026-11-26": 2478646,
+    "2026-11-27": 904341,
+    "2026-11-28": 117316
+  },
+  "raw_signs": {
+    "1": 3587939
+  },
+  "raw_identities": [
+    {
+      "username": "mrpoola",
+      "group": "vertex_gemini",
+      "type": "8",
+      "count": 3587939
+    }
+  ],
+  "raw_first_time": "2026-11-23T12:33:54+08:00",
+  "raw_last_time": "2026-11-28T12:47:31+08:00",
+  "independent_cost_verified": true,
+  "last_record": {
+    "created_at": 1795841251,
+    "id": 214970270,
+    "beijing_time": "2026-11-28T12:47:31+08:00"
+  },
+  "merge_summary": {
+    "previous_cost_usd": "299407.6543350",
+    "added_cost_usd": "763448.9059118",
+    "added_records": 2192025,
+    "duplicates_removed": 68,
+    "previous_bill": "mrpoola_vertex_gemini_20261123_20261126_账单.xlsx"
+  }
+}

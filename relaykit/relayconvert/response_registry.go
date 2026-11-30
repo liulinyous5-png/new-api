@@ -1095,6 +1095,20 @@ func newOAIChatToGeminiStreamState(_ ResponseStreamOptions) any {
 	return oaichat.NewChatToGeminiStreamState()
 }
 
+// CaptureGeminiChatExtensions opts into vendor reasoning/signature preservation for
+// the next Chat-to-Gemini chunk. Native OpenAI paths must not call this method.
+func (s *ResponseStreamState) CaptureGeminiChatExtensions(data []byte) error {
+	if s == nil || s.From != types.RelayFormatOpenAI || s.To != types.RelayFormatGemini {
+		return nil
+	}
+	for _, state := range s.stepStates {
+		if geminiState, ok := state.(*oaichat.ChatToGeminiStreamState); ok {
+			return geminiState.CaptureExtensions(data)
+		}
+	}
+	return nil
+}
+
 func convertOAIChatStreamResponseChunkToGeminiChat(_ context.Context, info convmeta.Meta, response any, state any) ([]any, *dto.Usage, error) {
 	chatResponse, err := asOAIChatStreamResponse(response)
 	if err != nil {

@@ -1102,6 +1102,11 @@ func TestAdaptorConvertsClaudeAndGeminiRequestsToResponsesUpstream(t *testing.T)
 				if stream {
 					upstream, contentType = responsesStream, "text/event-stream"
 				}
+				if tt.relayFormat == types.RelayFormatGemini {
+					upstream = strings.ReplaceAll(upstream, `"output":[{"type":"message"`, `"output":[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"opaque-EC"},{"type":"message"`)
+					upstream = strings.ReplaceAll(upstream, `"output_index":0`, `"output_index":1`)
+					assert.JSONEq(t, `["reasoning.encrypted_content"]`, gjson.GetBytes(wire, "include").Raw)
+				}
 				usage, apiErr := adaptor.DoResponse(c, &http.Response{
 					StatusCode: http.StatusOK,
 					Header:     http.Header{"Content-Type": []string{contentType}},
@@ -1111,6 +1116,31 @@ func TestAdaptorConvertsClaudeAndGeminiRequestsToResponsesUpstream(t *testing.T)
 				assert.Equal(t, 12, usage.(*dto.Usage).PromptTokens)
 				assert.Contains(t, recorder.Body.String(), "Go 1.25")
 				assert.Contains(t, recorder.Body.String(), tt.wantResponse[stream])
+				if tt.relayFormat == types.RelayFormatGemini {
+					assert.Contains(t, recorder.Body.String(), "thoughtSignature")
+					var history []dto.GeminiChatContent
+					bodies := []string{recorder.Body.String()}
+					if stream {
+						bodies = nil
+						for line := range strings.SplitSeq(recorder.Body.String(), "\n") {
+							if data, found := strings.CutPrefix(line, "data: "); found && strings.HasPrefix(data, "{") {
+								bodies = append(bodies, data)
+							}
+						}
+					}
+					for _, body := range bodies {
+						var response dto.GeminiChatResponse
+						require.NoError(t, common.UnmarshalJsonStr(body, &response))
+						require.NotEmpty(t, response.Candidates, "SDK history requires candidates in every chunk")
+						history = append(history, response.Candidates[0].Content)
+					}
+					replayed, err := adaptor.ConvertGeminiRequest(c, info, &dto.GeminiChatRequest{Contents: history})
+					require.NoError(t, err)
+					require.IsType(t, &dto.OpenAIResponsesRequest{}, replayed)
+					input := replayed.(*dto.OpenAIResponsesRequest).Input
+					assert.Equal(t, "opaque-EC", gjson.GetBytes(input, "0.encrypted_content").String())
+					assert.Equal(t, "Go 1.25", gjson.GetBytes(input, "1.content.0.text").String())
+				}
 			})
 		}
 	}

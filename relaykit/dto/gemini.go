@@ -27,7 +27,9 @@ func (r *GeminiChatRequest) UnmarshalJSON(data []byte) error {
 	type Alias GeminiChatRequest
 	var aux struct {
 		Alias
-		SystemInstructionSnake *GeminiChatContent `json:"system_instruction,omitempty"`
+		SystemInstructionSnake *GeminiChatContent          `json:"system_instruction,omitempty"`
+		GenerationConfigSnake  *GeminiChatGenerationConfig `json:"generation_config"`
+		ToolConfigSnake        *ToolConfig                 `json:"tool_config"`
 	}
 
 	if err := kitutil.Unmarshal(data, &aux); err != nil {
@@ -38,6 +40,12 @@ func (r *GeminiChatRequest) UnmarshalJSON(data []byte) error {
 
 	if aux.SystemInstructionSnake != nil {
 		r.SystemInstructions = aux.SystemInstructionSnake
+	}
+	if aux.GenerationConfigSnake != nil {
+		r.GenerationConfig = *aux.GenerationConfigSnake
+	}
+	if aux.ToolConfigSnake != nil {
+		r.ToolConfig = aux.ToolConfigSnake
 	}
 
 	return nil
@@ -55,6 +63,42 @@ type FunctionCallingConfig struct {
 	StreamFunctionCallArguments *bool                     `json:"streamFunctionCallArguments,omitempty"`
 }
 type FunctionCallingConfigMode string
+
+func (c *ToolConfig) UnmarshalJSON(data []byte) error {
+	type Alias ToolConfig
+	var aux struct {
+		Alias
+		FunctionCallingConfigSnake *FunctionCallingConfig `json:"function_calling_config"`
+	}
+	if err := kitutil.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*c = ToolConfig(aux.Alias)
+	if aux.FunctionCallingConfigSnake != nil {
+		c.FunctionCallingConfig = aux.FunctionCallingConfigSnake
+	}
+	return nil
+}
+
+func (c *FunctionCallingConfig) UnmarshalJSON(data []byte) error {
+	type Alias FunctionCallingConfig
+	var aux struct {
+		Alias
+		AllowedFunctionNamesSnake        []string `json:"allowed_function_names"`
+		StreamFunctionCallArgumentsSnake *bool    `json:"stream_function_call_arguments"`
+	}
+	if err := kitutil.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*c = FunctionCallingConfig(aux.Alias)
+	if aux.AllowedFunctionNamesSnake != nil {
+		c.AllowedFunctionNames = aux.AllowedFunctionNamesSnake
+	}
+	if aux.StreamFunctionCallArgumentsSnake != nil {
+		c.StreamFunctionCallArguments = aux.StreamFunctionCallArgumentsSnake
+	}
+	return nil
+}
 
 type RetrievalConfig struct {
 	LatLng       *LatLng `json:"latLng,omitempty"`
@@ -351,7 +395,10 @@ func (p *GeminiPart) UnmarshalJSON(data []byte) error {
 	type Alias GeminiPart
 	var aux struct {
 		Alias
-		InlineDataSnake *GeminiInlineData `json:"inline_data,omitempty"` // snake_case variant
+		InlineDataSnake       *GeminiInlineData       `json:"inline_data,omitempty"` // snake_case variant
+		FunctionCallSnake     *FunctionCall           `json:"function_call"`
+		FunctionResponseSnake *GeminiFunctionResponse `json:"function_response"`
+		ThoughtSignatureSnake json.RawMessage         `json:"thought_signature"`
 	}
 
 	if err := kitutil.Unmarshal(data, &aux); err != nil {
@@ -360,6 +407,15 @@ func (p *GeminiPart) UnmarshalJSON(data []byte) error {
 
 	// Assign fields from alias
 	*p = GeminiPart(aux.Alias)
+	if aux.FunctionCallSnake != nil {
+		p.FunctionCall = aux.FunctionCallSnake
+	}
+	if aux.FunctionResponseSnake != nil {
+		p.FunctionResponse = aux.FunctionResponseSnake
+	}
+	if len(aux.ThoughtSignatureSnake) > 0 {
+		p.ThoughtSignature = aux.ThoughtSignatureSnake
+	}
 
 	// Prioritize snake_case for InlineData if present
 	if aux.InlineDataSnake != nil {
@@ -393,6 +449,23 @@ type GeminiChatTool struct {
 	FileSearch            json.RawMessage `json:"fileSearch,omitempty"`
 	ComputerUse           json.RawMessage `json:"computerUse,omitempty"`
 	Retrieval             json.RawMessage `json:"retrieval,omitempty"`
+}
+
+// UnmarshalJSON accepts the protobuf field name as well as its JSON name.
+func (t *GeminiChatTool) UnmarshalJSON(data []byte) error {
+	type Alias GeminiChatTool
+	var aux struct {
+		Alias
+		FunctionDeclarationsSnake any `json:"function_declarations"`
+	}
+	if err := kitutil.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*t = GeminiChatTool(aux.Alias)
+	if aux.FunctionDeclarationsSnake != nil {
+		t.FunctionDeclarations = aux.FunctionDeclarationsSnake
+	}
+	return nil
 }
 
 type GeminiChatGenerationConfig struct {
@@ -567,6 +640,22 @@ func (r *GeminiChatResponse) UnmarshalJSON(data []byte) error {
 		r.UsageMetadata = GeminiUsageMetadata{}
 	}
 	return nil
+}
+
+// MarshalJSON normalizes only the Gemini response envelope. Shared usage
+// snapshots embedded in other protocols keep their original JSON shape.
+func (r GeminiChatResponse) MarshalJSON() ([]byte, error) {
+	type Alias GeminiChatResponse
+	if r.UsageMetadata.PromptTokensDetails == nil {
+		r.UsageMetadata.PromptTokensDetails = []GeminiPromptTokensDetails{}
+	}
+	if r.UsageMetadata.ToolUsePromptTokensDetails == nil {
+		r.UsageMetadata.ToolUsePromptTokensDetails = []GeminiPromptTokensDetails{}
+	}
+	if r.UsageMetadata.CandidatesTokensDetails == nil {
+		r.UsageMetadata.CandidatesTokensDetails = []GeminiPromptTokensDetails{}
+	}
+	return kitutil.Marshal(Alias(r))
 }
 
 func (r *GeminiChatResponse) GetUsageMetadata() *GeminiUsageMetadata {

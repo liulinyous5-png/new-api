@@ -42,6 +42,122 @@ func newResponsesChatTestContext(t *testing.T, body string, isStream bool) (*gin
 	return c, recorder, resp, info
 }
 
+func TestResponsesGeminiHandlersRejectNonGoogleEncryptedState(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	const output = `[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"opaque-EC","vendor_field":9007199254740993},{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"hello","annotations":[]}]}]`
+	const response = `{"id":"resp_1","model":"gpt-test","status":"completed","output":` + output + `,"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}`
+	for _, mode := range []string{"json", "stream", "buffered stream"} {
+		t.Run(mode, func(t *testing.T) {
+			body := response
+			if mode != "json" {
+				body = "data: " + `{"type":"response.completed","response":` + response + `}` + "\n\n"
+			}
+			c, recorder, resp, info := newResponsesChatTestContext(t, body, mode == "stream")
+			info.RelayFormat = types.RelayFormatGemini
+			var apiErr *types.NewAPIError
+			switch mode {
+			case "json":
+				_, apiErr = OaiResponsesToChatHandler(c, info, resp)
+			case "stream":
+				_, apiErr = OaiResponsesToChatStreamHandler(c, info, resp)
+			default:
+				_, apiErr = OaiResponsesToChatBufferedStreamHandler(c, info, resp)
+			}
+			require.NotNil(t, apiErr)
+			assert.Contains(t, apiErr.Error(), "cannot be represented as a native Gemini thought signature")
+			assert.NotContains(t, apiErr.Error(), "opaque-EC")
+			assert.NotContains(t, recorder.Body.String(), "thoughtSignature", "generic Responses ciphertext must not become a fabricated Google signature")
+		})
+	}
+}
+
+func TestOpenAIResponsesOpaqueECCompatibility(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	// EC is opaque on OpenAI paths. Even nonstandard upstream extensions must
+	// keep the previous passthrough behavior, including on individual SSE items.
+	for _, mode := range []string{"native JSON", "native SSE", "chat JSON", "chat SSE", "chat buffered SSE"} {
+		t.Run(mode, func(t *testing.T) {
+			var referenceBody string
+			var referenceUsage *dto.Usage
+			for _, ec := range []string{"", `null`, `"opaque-EC"`, `{"vendor":"opaque"}`, `["opaque"]`, `123`, `false`} {
+				t.Run("EC="+ec, func(t *testing.T) {
+					field := ""
+					if ec != "" {
+						field = `,"encrypted_content":` + ec
+					}
+					reasoning := `{"type":"reasoning","id":"rs_1","summary":[]` + field + `}`
+					response := `{"id":"resp_1","model":"gpt-test","created_at":1710000000,"status":"completed","output":[` + reasoning + `,{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"hello"}]}],"usage":{"input_tokens":7,"output_tokens":5,"total_tokens":12,"input_tokens_details":{"cached_tokens":2},"output_tokens_details":{"reasoning_tokens":3}}}`
+					stream := strings.Contains(mode, "SSE")
+					body := response
+					events := []string{
+						`{"type":"response.created","response":{"id":"resp_1","model":"gpt-test","created_at":1710000000}}`,
+						`{"type":"response.output_item.done","output_index":0,"item":` + reasoning + `}`,
+						`{"type":"response.completed","response":` + response + `}`,
+					}
+					if stream {
+						body = "data: " + strings.Join(events, "\n\ndata: ") + "\n\n"
+					}
+					c, recorder, resp, info := newResponsesChatTestContext(t, body, stream && mode != "chat buffered SSE")
+					info.ShouldIncludeUsage = false // Keep generated usage-chunk timestamps out of the wire comparison.
+					handler := OaiResponsesToChatHandler
+					switch mode {
+					case "native JSON":
+						handler = OaiResponsesHandler
+					case "native SSE":
+						handler = OaiResponsesStreamHandler
+					case "chat SSE":
+						handler = OaiResponsesToChatStreamHandler
+					case "chat buffered SSE":
+						handler = OaiResponsesToChatBufferedStreamHandler
+					}
+					if strings.HasPrefix(mode, "native") {
+						info.RelayFormat = types.RelayFormatOpenAIResponses
+					}
+					usage, apiErr := handler(c, info, resp)
+					require.Nil(t, apiErr)
+					require.NotNil(t, usage)
+					if info.StreamStatus != nil {
+						assert.False(t, info.StreamStatus.HasErrors())
+					}
+					assert.Equal(t, 7, usage.PromptTokens)
+					assert.Equal(t, 5, usage.CompletionTokens)
+					assert.Equal(t, 12, usage.TotalTokens)
+					assert.Equal(t, 2, usage.PromptTokensDetails.CachedTokens)
+					if strings.HasPrefix(mode, "native") {
+						assert.Nil(t, usage.BillingUsage, "native forwarding must not allocate a conversion usage snapshot")
+						assert.Equal(t, 3, usage.CompletionTokenDetails.ReasoningTokens)
+					} else {
+						require.NotNil(t, usage.BillingUsage)
+						require.NotNil(t, usage.BillingUsage.OpenAIUsage)
+						require.NotNil(t, usage.BillingUsage.OpenAIUsage.OutputTokensDetails)
+						assert.Equal(t, 3, usage.BillingUsage.OpenAIUsage.OutputTokensDetails.ReasoningTokens)
+					}
+					if ec == "" {
+						referenceBody, referenceUsage = recorder.Body.String(), usage
+					}
+					assert.Equal(t, referenceUsage, usage, "opaque EC must not change usage or billing metadata")
+					switch mode {
+					case "native JSON":
+						assert.Equal(t, response, recorder.Body.String())
+					case "native SSE":
+						var expected strings.Builder
+						for i, eventType := range []string{"response.created", "response.output_item.done", "response.completed"} {
+							expected.WriteString("event: " + eventType + "\ndata: " + events[i] + "\n\n")
+						}
+						assert.Equal(t, expected.String(), recorder.Body.String())
+					default:
+						assert.Equal(t, referenceBody, recorder.Body.String(), "opaque EC must not alter Chat Completions output")
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestOaiResponsesToChatStreamHandlerConvertsSSEOrderAndUsage(t *testing.T) {
 	oldMode := gin.Mode()
 	gin.SetMode(gin.TestMode)

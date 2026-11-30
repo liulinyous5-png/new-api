@@ -2,6 +2,7 @@ package geminichat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -10,12 +11,22 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/internal/convdiag"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/internal/jsonutil"
 	relaymedia "github.com/QuantumNous/new-api/relaykit/relayconvert/internal/media"
+	sharedgemini "github.com/QuantumNous/new-api/relaykit/relayconvert/internal/shared/gemini"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/QuantumNous/new-api/relaykit/types"
 )
 
 func GeminiGenerateContentRequestToOpenAIChat(ctx context.Context, geminiRequest *dto.GeminiChatRequest, info convmeta.Meta) (*dto.GeneralOpenAIRequest, error) {
+	if geminiRequest == nil {
+		return nil, fmt.Errorf("request is nil")
+	}
+	copy := *geminiRequest
+	copy.Contents = sharedgemini.CoalesceReplayContents(geminiRequest.Contents)
+	return geminiRequestToChat(ctx, &copy, info, nil)
+}
+
+func geminiRequestToChat(ctx context.Context, geminiRequest *dto.GeminiChatRequest, info convmeta.Meta, replayTurns map[int][]json.RawMessage) (*dto.GeneralOpenAIRequest, error) {
 	modelName := ""
 	isStream := false
 	if info != nil {
@@ -75,14 +86,56 @@ func GeminiGenerateContentRequestToOpenAIChat(ctx context.Context, geminiRequest
 	callHistory := newGeminiFunctionCallHistory(geminiRequest.Contents)
 	var messages []dto.Message
 	for contentIndex, content := range geminiRequest.Contents {
+		if replay := replayTurns[contentIndex]; len(replay) > 0 {
+			for _, part := range content.Parts {
+				if part.FunctionCall != nil {
+					callHistory.add(part.FunctionCall)
+				}
+			}
+			messages = append(messages, dto.Message{Role: "assistant", GeminiReplay: &dto.GeminiReplay{ResponsesOutput: replay}})
+			continue
+		}
 		message := dto.Message{
 			Role: convertGeminiRoleToOpenAI(content.Role),
 		}
 
 		var mediaContents []dto.MediaContent
-		var toolCalls []dto.ToolCallRequest
+		var toolCalls []any
 		var reasoningTexts []string
+		legacyReplay := false
 		for partIndex, part := range content.Parts {
+			if sharedgemini.IsResponsesReplaySignature(part.ThoughtSignature) {
+				return nil, reasoning.AsClientError(fmt.Errorf("Responses replay history requires an OpenAI Responses upstream"))
+			}
+			replay, err := sharedgemini.DecodeChatReplay(part.ThoughtSignature, modelName, content.Parts)
+			if err != nil {
+				return nil, reasoning.AsClientError(err)
+			}
+			if replay != nil {
+				if content.Role != "model" || message.GeminiReplay != nil {
+					return nil, reasoning.AsClientError(fmt.Errorf("Chat reasoning replay requires exactly one signature on a model turn"))
+				}
+				message.GeminiReplay = &dto.GeminiReplay{ChatReasoning: replay.Details}
+				legacyReplay = true
+				part.ThoughtSignature = nil
+			}
+			if len(part.ThoughtSignature) > 0 && part.FunctionCall == nil {
+				var signature string
+				if content.Role != "model" || legacyReplay || kitutil.Unmarshal(part.ThoughtSignature, &signature) != nil || signature == "" {
+					return nil, reasoning.AsClientError(fmt.Errorf("Google thought signatures require a nonempty string on a model turn"))
+				}
+				if message.GeminiReplay == nil {
+					message.GeminiReplay = &dto.GeminiReplay{}
+				}
+				detail, err := kitutil.Marshal(map[string]any{
+					"type": "reasoning.encrypted", "data": part.ThoughtSignature,
+					"format": "google-gemini-v1", "index": len(message.GeminiReplay.ChatReasoning),
+				})
+				if err != nil {
+					return nil, err
+				}
+				message.GeminiReplay.ChatReasoning = append(message.GeminiReplay.ChatReasoning, detail)
+			}
 			if part.Text != "" {
 				if part.Thought {
 					reasoningTexts = append(reasoningTexts, part.Text)
@@ -118,7 +171,14 @@ func GeminiGenerateContentRequestToOpenAIChat(ctx context.Context, geminiRequest
 						Arguments: jsonutil.ToJSONString(part.FunctionCall.Arguments),
 					},
 				}
-				toolCalls = append(toolCalls, toolCall)
+				if kitutil.GetJsonType(part.ThoughtSignature) == "string" {
+					toolCalls = append(toolCalls, map[string]any{
+						"id": toolCall.ID, "type": toolCall.Type, "function": toolCall.Function,
+						"extra_content": map[string]any{"google": map[string]any{"thought_signature": part.ThoughtSignature}},
+					})
+				} else {
+					toolCalls = append(toolCalls, toolCall)
+				}
 			} else if part.FunctionResponse != nil {
 				toolMessage := dto.Message{
 					Role:       "tool",
@@ -142,7 +202,7 @@ func GeminiGenerateContentRequestToOpenAIChat(ctx context.Context, geminiRequest
 			message.ReasoningContent = &reasoningContent
 		}
 
-		if len(message.ParseContent()) > 0 || len(message.ToolCalls) > 0 || message.ReasoningContent != nil {
+		if len(message.ParseContent()) > 0 || len(message.ToolCalls) > 0 || message.ReasoningContent != nil || message.GeminiReplay != nil {
 			messages = append(messages, message)
 		}
 	}

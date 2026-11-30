@@ -204,10 +204,7 @@ var builtinTextConverters = []TextConverterSpec{
 		To:      types.RelayFormatOpenAIResponses,
 		Quality: TextConverterQualityFair,
 		Req: TextRequestSide{
-			StepConverters: []string{
-				ConverterGeminiContentToOpenAIChat,
-				ConverterOpenAIChatToOpenAIResponses,
-			},
+			Convert: convertGeminiRequestToOpenAIResponses,
 		},
 		Resp: TextResponseSide{
 			StepConverters: []string{
@@ -242,11 +239,11 @@ var builtinTextConverters = []TextConverterSpec{
 			Convert: convertOpenAIResponsesRequestToGeminiChat,
 		},
 		Resp: TextResponseSide{
-			StepConverters: []string{
-				ConverterOpenAIResponsesToOpenAIChat,
-				ConverterOpenAIChatToGeminiContent,
-			},
-			Aliases: []string{responseConverterResponsesToGemini},
+			Convert:            convertResponsesResponseToGemini,
+			NewStreamState:     newResponsesToGeminiStreamState,
+			ConvertStreamChunk: convertResponsesStreamToGemini,
+			FinalizeStream:     finalizeResponsesStreamToGemini,
+			Aliases:            []string{responseConverterResponsesToGemini},
 		},
 	},
 }

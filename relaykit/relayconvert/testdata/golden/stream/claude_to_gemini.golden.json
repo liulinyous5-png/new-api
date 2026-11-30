@@ -23,9 +23,9 @@
         "totalTokenCount": 0,
         "thoughtsTokenCount": 0,
         "cachedContentTokenCount": 0,
-        "promptTokensDetails": null,
-        "toolUsePromptTokensDetails": null,
-        "candidatesTokensDetails": null
+        "promptTokensDetails": [],
+        "toolUsePromptTokensDetails": [],
+        "candidatesTokensDetails": []
       }
     },
     {
@@ -47,9 +47,9 @@
         "totalTokenCount": 2,
         "thoughtsTokenCount": 0,
         "cachedContentTokenCount": 0,
-        "promptTokensDetails": null,
-        "toolUsePromptTokensDetails": null,
-        "candidatesTokensDetails": null,
+        "promptTokensDetails": [],
+        "toolUsePromptTokensDetails": [],
+        "candidatesTokensDetails": [],
         "billing_usage": {
           "source": "claude_messages",
           "semantic": "anthropic",

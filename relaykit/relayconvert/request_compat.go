@@ -30,6 +30,9 @@ func OpenAIChatRequestToGeminiGenerateContent(c context.Context, textRequest dto
 }
 
 func ApplyGeminiThinkingConfigChecked(geminiRequest *dto.GeminiChatRequest, info convmeta.Meta, oaiRequest ...dto.GeneralOpenAIRequest) error {
+	if err := ValidateNativeGeminiReplay(geminiRequest); err != nil {
+		return err
+	}
 	ctx, collector := convdiag.WithCollector(context.Background())
 	err := reasoning.AsClientError(sharedgemini.ApplyThinkingConfig(ctx, geminiRequest, info, oaiRequest...))
 	if recorder, ok := info.(interface {
@@ -44,6 +47,30 @@ func ApplyGeminiThinkingConfigChecked(geminiRequest *dto.GeminiChatRequest, info
 		recorder.RecordConversionDiagnostics(ctx, diagnostics)
 	}
 	return err
+}
+
+// ValidateNativeGeminiReplay prevents a gateway Responses history carrier
+// from being passed off as a Google-generated thought signature.
+func ValidateNativeGeminiReplay(request *dto.GeminiChatRequest) error {
+	if request == nil {
+		return nil
+	}
+	for _, content := range request.Contents {
+		for _, part := range content.Parts {
+			if sharedgemini.IsChatReplaySignature(part.ThoughtSignature) {
+				return reasoning.AsClientError(fmt.Errorf("Chat reasoning replay requires an OpenAI Chat upstream"))
+			}
+			if sharedgemini.IsResponsesReplaySignature(part.ThoughtSignature) {
+				return reasoning.AsClientError(fmt.Errorf("Responses replay history requires an OpenAI Responses upstream"))
+			}
+		}
+	}
+	for i := range request.Requests {
+		if err := ValidateNativeGeminiReplay(&request.Requests[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func ApplyClaudeThinkingModel(claudeRequest *dto.ClaudeRequest, info convmeta.Meta) error {

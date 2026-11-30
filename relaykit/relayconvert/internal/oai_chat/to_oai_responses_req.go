@@ -92,9 +92,18 @@ func ChatCompletionsRequestToResponsesRequest(ctx context.Context, req *dto.Gene
 	}
 
 	var instructionsParts []string
-	inputItems := make([]map[string]any, 0, len(req.Messages))
+	inputItems := make([]any, 0, len(req.Messages))
 
 	for _, msg := range req.Messages {
+		if msg.GeminiReplay != nil && len(msg.GeminiReplay.ChatReasoning) > 0 {
+			return nil, fmt.Errorf("Chat reasoning replay requires an OpenAI Chat upstream")
+		}
+		if msg.GeminiReplay != nil && len(msg.GeminiReplay.ResponsesOutput) > 0 {
+			for _, item := range msg.GeminiReplay.ResponsesOutput {
+				inputItems = append(inputItems, item)
+			}
+			continue
+		}
 		role := strings.TrimSpace(msg.Role)
 		if role == "" {
 			continue

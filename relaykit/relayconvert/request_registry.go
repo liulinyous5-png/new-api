@@ -16,6 +16,7 @@ import (
 	oaichat "github.com/QuantumNous/new-api/relaykit/relayconvert/internal/oai_chat"
 	oairesponses "github.com/QuantumNous/new-api/relaykit/relayconvert/internal/oai_responses"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/internal/toolconv"
+	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/QuantumNous/new-api/relaykit/types"
 )
 
@@ -249,6 +250,15 @@ func executeRequestSteps(c context.Context, info convmeta.Meta, from types.Relay
 	}
 	steps := make([]RequestStep, 0, len(specs))
 	for _, spec := range specs {
+		if from == types.RelayFormatGemini && spec.To != types.RelayFormatOpenAI {
+			if chat, ok := current.(*dto.GeneralOpenAIRequest); ok {
+				for _, message := range chat.Messages {
+					if message.GeminiReplay != nil && len(message.GeminiReplay.ChatReasoning) > 0 {
+						return nil, reasoning.AsClientError(fmt.Errorf("Chat reasoning replay requires an OpenAI Chat upstream"))
+					}
+				}
+			}
+		}
 		var step RequestStep
 		current, step, err = executeRequestStep(c, info, spec, current)
 		if err != nil {
@@ -485,6 +495,19 @@ func convertGeminiRequestToOpenAI(c context.Context, info convmeta.Meta, request
 		return nil, fmt.Errorf("expected Gemini generateContent request, got %T", request)
 	}
 	return geminichat.GeminiGenerateContentRequestToOpenAIChat(c, geminiRequest, info)
+}
+
+func convertGeminiRequestToOpenAIResponses(c context.Context, info convmeta.Meta, request any) (any, error) {
+	geminiRequest, ok := request.(*dto.GeminiChatRequest)
+	if !ok {
+		if value, ok := request.(dto.GeminiChatRequest); ok {
+			geminiRequest = &value
+		}
+	}
+	if geminiRequest == nil {
+		return nil, fmt.Errorf("expected Gemini generateContent request, got %T", request)
+	}
+	return geminichat.GeminiGenerateContentRequestToOpenAIResponses(c, geminiRequest, info)
 }
 
 func convertOpenAIRequestToGemini(c context.Context, info convmeta.Meta, request any) (any, error) {
