@@ -14,7 +14,84 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
+
+func TestGeminiNullThoughtSignaturesMatchAbsent(t *testing.T) {
+	const body = `{"contents":[{"role":"user","parts":[{"text":"lookup"%s}]},{"role":"model","parts":[{"text":"first"%s}]},{"role":"model","parts":[{"text":"second"%s}]},{"role":"model","parts":[{"functionCall":{"id":"call_1","name":"lookup","args":{"value":7}}%s}]},{"role":"user","parts":[{"functionResponse":{"id":"call_1","name":"lookup","response":{"value":7}}%s}]}]}`
+	for _, target := range []types.RelayFormat{types.RelayFormatOpenAI, types.RelayFormatOpenAIResponses, types.RelayFormatGemini} {
+		t.Run(string(target), func(t *testing.T) {
+			var absent dto.GeminiChatRequest
+			require.NoError(t, kitutil.UnmarshalJsonStr(strings.ReplaceAll(body, "%s", ""), &absent))
+			baseline, err := ConvertRequest(nil, &convmeta.Values{UpstreamModelName: "gpt-test", ChannelMetaAttached: true}, target, &absent)
+			require.NoError(t, err)
+			want, err := kitutil.Marshal(baseline.Value)
+			require.NoError(t, err)
+			for _, tc := range []struct{ name, field string }{
+				{"camel", `,"thoughtSignature":null`},
+				{"snake", `,"thought_signature":null`},
+				{"both", `,"thoughtSignature":null,"thought_signature":null`},
+				{"whitespace", ",\"thoughtSignature\": \n\t null \r\n"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					var request dto.GeminiChatRequest
+					require.NoError(t, kitutil.UnmarshalJsonStr(strings.ReplaceAll(body, "%s", tc.field), &request))
+					result, err := ConvertRequest(nil, &convmeta.Values{UpstreamModelName: "gpt-test", ChannelMetaAttached: true}, target, &request)
+					require.NoError(t, err)
+					wire, err := kitutil.Marshal(result.Value)
+					require.NoError(t, err)
+					assert.JSONEq(t, string(want), string(wire), "null must not merge model turns or change tool history")
+				})
+			}
+		})
+	}
+}
+
+func TestGeminiNullAliasesPreserveRealThoughtSignatures(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields, payload, path, want string
+	}{
+		{"camel with null snake", `"thoughtSignature":"++/\u002fAQ==","thought_signature":null`, `"thought":true`, "reasoning_details.0.data", "++//AQ=="},
+		{"snake with null camel", `"thoughtSignature":null,"thought_signature":"--__AQ=="`, `"thought":true`, "reasoning_details.0.data", "--__AQ=="},
+		{"snake takes precedence", `"thoughtSignature":"camel-signature","thought_signature":"snake-signature"`, `"thought":true`, "reasoning_details.0.data", "snake-signature"},
+		{"tool with null alias", `"thoughtSignature":"++//AQ==","thought_signature":null`, `"functionCall":{"id":"call_1","name":"lookup","args":{}}`, "tool_calls.0.extra_content.google.thought_signature", "++//AQ=="},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"contents":[{"role":"user","parts":[{"text":"lookup","thoughtSignature":null}]},{"role":"model","parts":[{"text":"1517","thought_signature":null},{` + tc.payload + `,` + tc.fields + `}]}]}`
+			var request dto.GeminiChatRequest
+			require.NoError(t, kitutil.UnmarshalJsonStr(body, &request))
+			result, err := ConvertRequest(nil, nil, types.RelayFormatOpenAI, &request)
+			require.NoError(t, err)
+			wire, err := kitutil.Marshal(result.Value)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, gjson.GetBytes(wire, "messages.1."+tc.path).String(), "signatures must not be decoded, normalized or wrapped")
+			assert.Equal(t, "1517", gjson.GetBytes(wire, "messages.1.content").String())
+		})
+	}
+}
+
+func TestGeminiNullCompatibilityKeepsInvalidSignatureChecks(t *testing.T) {
+	for _, tc := range []struct{ name, role, fields string }{
+		{"empty", "model", `"thoughtSignature":""`},
+		{"object", "model", `"thoughtSignature":{}`},
+		{"array", "model", `"thought_signature":[]`},
+		{"number", "model", `"thoughtSignature":0`},
+		{"boolean", "model", `"thought_signature":false`},
+		{"empty snake overrides camel", "model", `"thoughtSignature":"c2ln","thought_signature":""`},
+		{"user role", "user", `"thoughtSignature":"c2ln"`},
+		{"assistant role", "assistant", `"thought_signature":"c2ln"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"contents":[{"role":"` + tc.role + `","parts":[{"text":"1517",` + tc.fields + `}]}]}`
+			for _, target := range []types.RelayFormat{types.RelayFormatOpenAI, types.RelayFormatOpenAIResponses} {
+				var request dto.GeminiChatRequest
+				require.NoError(t, kitutil.UnmarshalJsonStr(body, &request))
+				_, err := ConvertRequest(nil, nil, target, &request)
+				require.ErrorContains(t, err, "Google thought signatures require a nonempty string on a model turn")
+			}
+		})
+	}
+}
 
 func TestGeminiFunctionDeclarationsAliases(t *testing.T) {
 	requestJSON := `{"contents":[{"role":"user","parts":[{"text":"weather"}]}],"tools":[{"functionDeclarations":[{"name":"weather","description":"Weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}]}],"toolConfig":{"functionCallingConfig":{"mode":"ANY","allowedFunctionNames":["weather"]}},"generationConfig":{"temperature":0,"maxOutputTokens":123}}`

@@ -413,8 +413,12 @@ func (p *GeminiPart) UnmarshalJSON(data []byte) error {
 	if aux.FunctionResponseSnake != nil {
 		p.FunctionResponse = aux.FunctionResponseSnake
 	}
-	if len(aux.ThoughtSignatureSnake) > 0 {
+	if len(aux.ThoughtSignatureSnake) > 0 && kitutil.GetJsonType(aux.ThoughtSignatureSnake) != "null" {
 		p.ThoughtSignature = aux.ThoughtSignatureSnake
+	}
+	// A null signature is absent; a null alias must not erase a real signature.
+	if kitutil.GetJsonType(p.ThoughtSignature) == "null" {
+		p.ThoughtSignature = nil
 	}
 
 	// Prioritize snake_case for InlineData if present
