@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.19@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6
+# Default builds contain a private key. Use --target release for public images.
 FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS builder
 
 WORKDIR /build/web
@@ -24,11 +26,11 @@ ADD relaykit/go.mod ./relaykit/go.mod
 ADD tokenkit/go.mod ./tokenkit/go.mod
 RUN go mod download
 
-COPY . .
+COPY --exclude=data . .
 COPY --from=builder /build/web/dist ./web/dist
 RUN go build -pgo="$(go list -m -f '{{.Dir}}' github.com/Calcium-Ion/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$(cat VERSION)'" -o new-api
 
-FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
+FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 wget \
@@ -40,3 +42,14 @@ COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
 EXPOSE 3000
 WORKDIR /data
 ENTRYPOINT ["/new-api"]
+
+# Public release workflows explicitly select the credential-free image.
+FROM runtime AS release
+
+# Keep this stage last so plain docker buildx build includes the Tailin identity.
+FROM runtime AS tailin-private
+RUN install -d -m 0700 /etc/new-api/tailin
+COPY --chmod=0400 data/tailin/client.crt data/tailin/client.key /etc/new-api/tailin/
+ENV TAILIN_MTLS_ALLOWED_HOSTS=tailin2-api-7erq.applehelium.shop,tailin2-maas-770k.applehelium.shop \
+    TAILIN_MTLS_CERT_FILE=/etc/new-api/tailin/client.crt \
+    TAILIN_MTLS_KEY_FILE=/etc/new-api/tailin/client.key

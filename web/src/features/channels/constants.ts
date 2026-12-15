@@ -511,6 +511,17 @@ export const FIELD_DESCRIPTIONS = {
 // Channel Type Specific Configurations
 // ============================================================================
 
+export const TAILIN_MTLS_CHANNEL_TYPES: ReadonlySet<number> = new Set([
+  1,
+  3,
+  8,
+  14,
+  24,
+  58,
+  CHANNEL_TYPE_SUB2API,
+  CHANNEL_TYPE_NEW_API,
+])
+
 export const MODEL_FETCHABLE_TYPES = new Set([
   1,
   4,

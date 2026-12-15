@@ -9,4 +9,17 @@ docs
 .gocache
 /web/node_modules
 /web/dist
+# Only the local private image uses these two runtime files.
+/.env
+/data/*
+!/data/tailin/
+/data/tailin/*
+!/data/tailin/client.crt
+!/data/tailin/client.key
+/tailin/
+/logs/
+/outputs/
+/build/
+**/*.db
+**/*.db-*
 !THIRD-PARTY-LICENSES.md

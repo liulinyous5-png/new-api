@@ -35,6 +35,8 @@ type ChannelSettings struct {
 	// TLSInsecureSkipVerify accepts upstream certificates that fail
 	// verification, such as self-signed ones, for this channel only.
 	TLSInsecureSkipVerify bool `json:"tls_insecure_skip_verify,omitempty"`
+	// MTLSProfile names a client identity provisioned by the gateway operator.
+	MTLSProfile string `json:"mtls_profile,omitempty"`
 }
 
 // BindsTaskPlugin reports whether the channel is bound to the task plugin,
@@ -66,12 +68,21 @@ const (
 	HTTPProtocolAuto         = "auto"
 	HTTPProtocolHTTP1        = "http1"
 	MaxHTTP2ConnectionShards = 8
+	MTLSProfileTailin        = "tailin"
 )
 
 // ValidateHTTPTransport validates save-time HTTP transport channel settings.
 func (s *ChannelSettings) ValidateHTTPTransport() error {
 	if s == nil {
 		return nil
+	}
+	if s.MTLSProfile != "" {
+		if s.MTLSProfile != MTLSProfileTailin {
+			return fmt.Errorf("unknown outbound mTLS profile")
+		}
+		if strings.TrimSpace(s.Proxy) != "" || s.TLSInsecureSkipVerify || s.ResponsesWebSocketEnabled {
+			return fmt.Errorf("outbound mTLS requires direct HTTPS with certificate verification and WebSockets disabled")
+		}
 	}
 	protocol := strings.ToLower(strings.TrimSpace(s.HTTPProtocol))
 	switch protocol {

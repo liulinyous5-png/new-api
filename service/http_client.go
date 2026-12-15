@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -141,6 +142,10 @@ func InitHttpClient() {
 	httpClient = newDirectHTTPClient(policy, nil)
 	proxyClients.store(clientCacheKey("", policy), httpClient)
 	ssrfProtectedHTTPClient = newProtectedFetchHTTPClient()
+
+	if _, err := tailinMTLSProfile(); err != nil && !errors.Is(err, errTailinMTLSNotConfigured) {
+		logger.LogWarn(context.Background(), common.LogText("Tailin mTLS unavailable: %s", err.Error()))
+	}
 }
 
 // GetHttpClient returns the general outbound client used by relay/provider
@@ -392,6 +397,9 @@ func GetHttpClientWithProxy(rawProxyURL string) (*http.Client, error) {
 func GetHttpClientWithProxySettings(rawProxyURL string, settings dto.ChannelSettings) (*http.Client, error) {
 	policy := NormalizeHTTPTransportPolicy(settings)
 	trimmedProxyURL := strings.TrimSpace(rawProxyURL)
+	if settings.MTLSProfile != "" {
+		return getChannelMTLSClient(trimmedProxyURL, settings, policy)
+	}
 
 	if trimmedProxyURL == "" {
 		return getOrCreateDirectClient(policy)
