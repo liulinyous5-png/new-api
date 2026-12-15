@@ -29,7 +29,14 @@ tiktoken_cache
 
 electron/node_modules
 electron/dist
-/data/
+
+# Only the Tailin private image's client certificate and key are versioned.
+/data/*
+!/data/tailin/
+/data/tailin/*
+!/data/tailin/client.crt
+!/data/tailin/client.key
+
 .gomodcache/
 .gocache-temp
 .gopath

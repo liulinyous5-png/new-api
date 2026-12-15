@@ -45,6 +45,7 @@ import {
   type ComponentProps,
   type ReactNode,
   useEffect,
+  useId,
   useState,
   useMemo,
   useCallback,
@@ -105,6 +106,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
+import { SettingsSwitchField } from '@/features/system-settings/components/settings-form-layout'
 import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useHiddenClickUnlock } from '@/hooks/use-hidden-click-unlock'
@@ -153,6 +155,7 @@ import {
   FIELD_PLACEHOLDERS,
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
+  TAILIN_MTLS_CHANNEL_TYPES,
 } from '../../constants'
 import { useChannelKeyDisclosure } from '../../hooks/use-channel-key-disclosure'
 import {
@@ -198,6 +201,7 @@ import {
   supportsNewAPIUpstream,
 } from '../../lib/channel-plugin-extensions'
 import { getChannelTypeConfig } from '../../lib/channel-type-config'
+import { supportsResponsesWebSocket } from '../../lib/responses-websocket'
 import {
   collectInvalidStatusCodeEntries,
   collectNewDisallowedStatusCodeRedirects,
@@ -307,6 +311,7 @@ const SENSITIVE_FORM_FIELDS = [
   'http_protocol',
   'http2_connection_shards',
   'tls_insecure_skip_verify',
+  'mtls_profile',
   'pass_through_body_enabled',
   'responses_websocket_enabled',
   'system_prompt',
@@ -611,6 +616,9 @@ export function ChannelMutateDrawer({
   const currentAdvancedCustom = formValues.advanced_custom
   const currentHeaderOverride = formValues.header_override
   const currentProxy = formValues.proxy
+  const mtlsControlId = useId()
+  const supportsTailinMTLS = TAILIN_MTLS_CHANNEL_TYPES.has(currentType)
+  const mtlsProfile = supportsTailinMTLS ? formValues.mtls_profile : undefined
   const currentHttpProtocol = formValues.http_protocol
   const {
     unlocked: doubaoApiEditUnlocked,
@@ -859,6 +867,12 @@ export function ChannelMutateDrawer({
           )?.label
           form.setValue('name', label ? t(label) : `#${target.type}`)
         }
+      }
+      if (
+        target.kind === 'plugin' ||
+        !TAILIN_MTLS_CHANNEL_TYPES.has(target.type)
+      ) {
+        form.setValue('mtls_profile', '')
       }
       setProviderTarget(target)
       setChoosingProvider(false)
@@ -1221,28 +1235,34 @@ export function ChannelMutateDrawer({
     (currentType === CHANNEL_TYPE_ADVANCED_CUSTOM && canEditSensitive)
   const canDiscoverModels = previewModels ? canEditSensitive : canOperateChannel
   const previewKey = isEditing ? undefined : currentKey
+  const previewAccountCredentials =
+    (currentType === 1 || currentType === 3) && formValues.account_credentials
   const previewRequest = useMemo<ChannelModelDiscoveryRequest>(
     () => ({
       kind: 'preview',
       data: {
         type: currentType,
         key: previewKey,
+        account_credentials: previewAccountCredentials,
         channel_id: isEditing ? channelId || undefined : undefined,
         base_url: currentBaseUrl || '',
         advanced_custom: currentAdvancedCustom,
         header_override: currentHeaderOverride,
         proxy: currentProxy,
+        mtls_profile: mtlsProfile,
       },
     }),
     [
       currentType,
       previewKey,
+      previewAccountCredentials,
       isEditing,
       channelId,
       currentBaseUrl,
       currentAdvancedCustom,
       currentHeaderOverride,
       currentProxy,
+      mtlsProfile,
     ]
   )
   const savedRequest = useMemo<ChannelModelDiscoveryRequest>(
@@ -1824,7 +1844,11 @@ export function ChannelMutateDrawer({
         <FormItem>
           <FormLabel>{t('Proxy Address')}</FormLabel>
           <FormControl>
-            <Input placeholder={t('socks5://user:pass@host:port')} {...field} />
+            <Input
+              placeholder={t('socks5://user:pass@host:port')}
+              {...field}
+              disabled={sensitiveLocked || Boolean(mtlsProfile)}
+            />
           </FormControl>
           <FormDescription>
             {t(
@@ -2197,12 +2221,40 @@ export function ChannelMutateDrawer({
           </div>
           <FormControl>
             <Switch
-              disabled={sensitiveLocked}
+              disabled={sensitiveLocked || Boolean(mtlsProfile)}
               checked={field.value}
               onCheckedChange={field.onChange}
             />
           </FormControl>
         </FormItem>
+      )}
+    />
+  )
+
+  const tailinCertificateField = supportsTailinMTLS && (
+    <FormField
+      control={form.control}
+      name='mtls_profile'
+      render={({ field }) => (
+        <SettingsSwitchField
+          controlId={mtlsControlId}
+          label={t('Use Tailin client certificate')}
+          description={t(
+            'Uses the server-managed certificate for requests to approved Tailin hosts. Requires upstream TLS verification, an empty proxy address, and Responses WebSocket turned off.'
+          )}
+          checked={field.value === 'tailin'}
+          onCheckedChange={(checked) => field.onChange(checked ? 'tailin' : '')}
+          disabled={
+            sensitiveLocked ||
+            (!mtlsProfile &&
+              Boolean(
+                currentProxy?.trim() ||
+                formValues.tls_insecure_skip_verify ||
+                (supportsResponsesWebSocket(currentType) &&
+                  formValues.responses_websocket_enabled)
+              ))
+          }
+        />
       )}
     />
   )
@@ -4808,7 +4860,9 @@ export function ChannelMutateDrawer({
               >
                 <ResponsesWebSocketSetting
                   channelType={currentType}
-                  disabled={sensitiveLocked || isSubmitting}
+                  disabled={
+                    sensitiveLocked || isSubmitting || Boolean(mtlsProfile)
+                  }
                 />
                 {formatFields}
                 {ollamaOpenAIChatFields}
@@ -4844,6 +4898,7 @@ export function ChannelMutateDrawer({
                 {proxyFields}
                 {httpProtocolFields}
                 {httpShardsFields}
+                {tailinCertificateField}
                 {tlsInsecureSkipVerifyFields}
               </fieldset>
             </div>

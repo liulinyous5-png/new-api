@@ -996,6 +996,21 @@ func SearchTags(keyword string, group string, model string, idSort bool, scopes 
 	return tags, nil
 }
 
+// ValidateMTLSBinding rejects adapters that can dial outside the channel HTTP transport.
+func (channel *Channel) ValidateMTLSBinding(profile string) error {
+	if profile == "" {
+		return nil
+	}
+	switch channel.Type {
+	case constant.ChannelTypeOpenAI, constant.ChannelTypeAzure, constant.ChannelTypeCustom,
+		constant.ChannelTypeAnthropic, constant.ChannelTypeGemini, constant.ChannelTypeAdvancedCustom,
+		constant.ChannelTypeSub2API, constant.ChannelTypeNewAPI:
+		return nil
+	default:
+		return fmt.Errorf("this channel type does not support outbound mTLS")
+	}
+}
+
 func (channel *Channel) ValidateSettings() error {
 	channelParams := &dto.ChannelSettings{}
 	if channel.Setting != nil && *channel.Setting != "" {
@@ -1008,6 +1023,9 @@ func (channel *Channel) ValidateSettings() error {
 		return fmt.Errorf("invalid channel proxy: %w", err)
 	}
 	if err := channelParams.ValidateHTTPTransport(); err != nil {
+		return err
+	}
+	if err := channel.ValidateMTLSBinding(channelParams.MTLSProfile); err != nil {
 		return err
 	}
 	if err := channelParams.RPM.Validate(); err != nil {

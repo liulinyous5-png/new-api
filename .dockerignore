@@ -9,4 +9,14 @@ docs
 .gocache
 /web/node_modules
 /web/dist
+# Expose only the two files required by the default private image.
+/.env
+/data/*
+!/data/tailin/
+/data/tailin/*
+!/data/tailin/client.crt
+!/data/tailin/client.key
+# SQLite databases and their journal, WAL and shared-memory files
+*.db
+*.db-*
 !THIRD-PARTY-LICENSES.md

@@ -1160,18 +1160,39 @@ func UpdateChannel(c *gin.Context) {
 
 	baseURLFromPluginDefault := channel.Type == constant.ChannelTypeTaskPlugin &&
 		(channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "")
-	// 使用统一的校验函数
-	if err := validateChannel(&channel.Channel, false); err != nil {
-		common.ApiError(c, err)
-		return
-	}
 	// Preserve existing ChannelInfo to ensure multi-key channels keep correct state even if the client does not send ChannelInfo in the request.
 	originChannel, err := model.GetChannelById(channel.Id, true)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	originProxy := originChannel.GetSetting().Proxy
+	originSetting := originChannel.GetSetting()
+	// Validate the effective type and binding even when PATCH supplies only one.
+	// Keep the original patch for persistence so omitted fields aren't rewritten.
+	candidate := channel.Channel
+	if candidate.Setting == nil && candidate.Type != 0 && originSetting.MTLSProfile != "" {
+		candidate.Setting = originChannel.Setting
+	}
+	if candidate.Type == 0 && candidate.Setting != nil {
+		candidate.Type = originChannel.Type
+		if candidate.BaseURL == nil {
+			candidate.BaseURL = originChannel.BaseURL
+		}
+		if candidate.OtherSettings == "" {
+			candidate.OtherSettings = originChannel.OtherSettings
+		}
+		if candidate.Other == "" {
+			candidate.Other = originChannel.Other
+		}
+	}
+	if err := validateChannel(&candidate, false); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if baseURLFromPluginDefault {
+		channel.BaseURL = candidate.BaseURL
+	}
+	originProxy := originSetting.Proxy
 	proxyChanged := false
 	_, settingProvided := requestData["setting"]
 	if settingProvided {
@@ -1351,6 +1372,9 @@ func UpdateChannel(c *gin.Context) {
 	if channel.Key != "" && channel.Key != originChannel.Key {
 		changedFields = append(changedFields, "key")
 	}
+	if settingProvided && channel.GetSetting().MTLSProfile != originSetting.MTLSProfile {
+		changedFields = append(changedFields, "mtls_profile")
+	}
 	updateAudit := map[string]any{
 		"id":             channel.Id,
 		"name":           channel.Name,
@@ -1458,6 +1482,7 @@ type fetchModelsRequest struct {
 	AdvancedCustom     *string `json:"advanced_custom"`
 	HeaderOverride     *string `json:"header_override"`
 	Proxy              *string `json:"proxy"`
+	MTLSProfile        *string `json:"mtls_profile"`
 }
 
 func buildAdvancedCustomModelPreviewChannel(req fetchModelsRequest) (*model.Channel, error) {
@@ -1516,9 +1541,14 @@ func buildAdvancedCustomModelPreviewChannel(req fetchModelsRequest) (*model.Chan
 		}
 		channel.HeaderOverride = &rawHeaderOverride
 	}
-	if req.Proxy != nil {
+	if req.Proxy != nil || req.MTLSProfile != nil {
 		channelSettings := channel.GetSetting()
-		channelSettings.Proxy = strings.TrimSpace(*req.Proxy)
+		if req.Proxy != nil {
+			channelSettings.Proxy = strings.TrimSpace(*req.Proxy)
+		}
+		if req.MTLSProfile != nil {
+			channelSettings.MTLSProfile = *req.MTLSProfile
+		}
 		channel.SetSetting(channelSettings)
 	}
 
@@ -1565,6 +1595,17 @@ func FetchModels(c *gin.Context) {
 			Key:         key,
 			BaseURL:     &baseURL,
 			ChannelInfo: model.ChannelInfo{AccountCredentials: req.AccountCredentials},
+		}
+		if req.MTLSProfile != nil && *req.MTLSProfile != "" {
+			setting := dto.ChannelSettings{MTLSProfile: *req.MTLSProfile}
+			if req.Proxy != nil {
+				setting.Proxy = strings.TrimSpace(*req.Proxy)
+			}
+			channel.SetSetting(setting)
+			if err := channel.ValidateSettings(); err != nil {
+				common.ApiError(c, err)
+				return
+			}
 		}
 	}
 

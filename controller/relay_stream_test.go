@@ -3,10 +3,20 @@ package controller
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,10 +35,12 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/claude"
 	"github.com/QuantumNous/new-api/relay/channel/openai"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -38,6 +50,300 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func issueChannelTestCertificate(t *testing.T, template x509.Certificate, issuer *tls.Certificate) tls.Certificate {
+	t.Helper()
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	if template.NotBefore.IsZero() {
+		template.NotBefore, template.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	}
+	template.BasicConstraintsValid = true
+	parent, signingKey := &template, privateKey
+	if issuer != nil {
+		parent, signingKey = issuer.Leaf, issuer.PrivateKey.(ed25519.PrivateKey)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &template, parent, publicKey, signingKey)
+	require.NoError(t, err)
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: privateKey, Leaf: leaf}
+}
+
+func TestTailinChannelMTLS(t *testing.T) {
+	// The deployment profile is loaded once per process. Isolate its keys, trust
+	// store and upstream ports across other tests and repeated -count runs.
+	const childEnv = "TEST_TAILIN_MTLS_CHILD"
+	variant := os.Getenv(childEnv)
+	if variant == "" {
+		executable, err := os.Executable()
+		require.NoError(t, err)
+		for _, name := range []string{"valid", "expired", "mismatched-key"} {
+			t.Run(name, func(t *testing.T) {
+				cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestTailinChannelMTLS$")
+				cmd.Env = append(os.Environ(), childEnv+"="+name)
+				output, err := cmd.CombinedOutput()
+				require.NoError(t, err, "%s", output)
+			})
+		}
+		return
+	}
+
+	ca := issueChannelTestCertificate(t, x509.Certificate{
+		Subject: pkix.Name{CommonName: "Channel test CA"}, IsCA: true, KeyUsage: x509.KeyUsageCertSign,
+	}, nil)
+	clientTemplate := x509.Certificate{
+		Subject: pkix.Name{CommonName: "Test supplier"}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	if variant == "expired" {
+		clientTemplate.NotBefore, clientTemplate.NotAfter = time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)
+	}
+	clientCert := issueChannelTestCertificate(t, clientTemplate, &ca)
+	serverCert := issueChannelTestCertificate(t, x509.Certificate{
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}, &ca)
+	pool := x509.NewCertPool()
+	pool.AddCert(ca.Leaf)
+
+	var forbiddenHandshakes atomic.Int32
+	forbidden := httptest.NewUnstartedServer(http.NotFoundHandler())
+	forbidden.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		forbiddenHandshakes.Add(1)
+		return nil, nil
+	}}
+	forbidden.StartTLS()
+	defer forbidden.Close()
+	untrusted := httptest.NewTLSServer(http.NotFoundHandler())
+	defer untrusted.Close()
+
+	const modelName = "test-tailin-chat"
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, clientCert.Leaf.Raw, r.TLS.PeerCertificates[0].Raw)
+		assert.Equal(t, "Bearer test-api-key", r.Header.Get("Authorization"))
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/chat/completions":
+			var req struct{ Stream bool }
+			if !assert.NoError(t, common.DecodeJson(r.Body, &req)) {
+				http.Error(w, "invalid request", http.StatusBadRequest)
+				return
+			}
+			if req.Stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: "+`{"choices":[{"index":0,"delta":{"content":"stream via mTLS"}}]}`+"\n\n")
+				w.(http.Flusher).Flush()
+				_, _ = io.WriteString(w, "data: "+`{"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`+"\n\ndata: [DONE]\n\n")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"chat via mTLS"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`)
+		case "GET /v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"data":[{"id":"test-tailin-chat"}]}`)
+		case "GET /redirect/v1/models":
+			http.Redirect(w, r, forbidden.URL+"/v1/models", http.StatusTemporaryRedirect)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	upstream.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert}
+	upstream.StartTLS()
+	defer upstream.Close()
+
+	// On the same origin a normal Gemini channel must never reuse the
+	// authenticated connection of a channel that selected the certificate.
+	gemini := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "GET /v1beta/models", r.Method+" "+r.URL.Path)
+		assert.Equal(t, "test-gemini-key", r.Header.Get("x-goog-api-key"))
+		response := `{"models":[{"name":"models/ordinary"}]}`
+		if len(r.TLS.PeerCertificates) > 0 {
+			assert.Equal(t, clientCert.Leaf.Raw, r.TLS.PeerCertificates[0].Raw)
+			response = `{"models":[{"name":"models/authenticated"}]}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, response)
+	}))
+	gemini.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert}, ClientCAs: pool, ClientAuth: tls.VerifyClientCertIfGiven}
+	gemini.StartTLS()
+	defer gemini.Close()
+
+	clientKey := clientCert.PrivateKey
+	if variant == "mismatched-key" {
+		clientKey = serverCert.PrivateKey
+	}
+	key, err := x509.MarshalPKCS8PrivateKey(clientKey)
+	require.NoError(t, err)
+	for name, block := range map[string]*pem.Block{
+		"TAILIN_MTLS_CERT_FILE": {Type: "CERTIFICATE", Bytes: clientCert.Leaf.Raw},
+		"TAILIN_MTLS_KEY_FILE":  {Type: "PRIVATE KEY", Bytes: key},
+		"TAILIN_MTLS_CA_FILE":   {Type: "CERTIFICATE", Bytes: ca.Leaf.Raw},
+	} {
+		path := filepath.Join(t.TempDir(), name+".pem")
+		require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(block), 0600))
+		t.Setenv(name, path)
+	}
+	t.Setenv("TAILIN_MTLS_ALLOWED_HOSTS", strings.Join([]string{
+		upstream.Listener.Addr().String(), untrusted.Listener.Addr().String(), gemini.Listener.Addr().String(),
+	}, ","))
+	// Give ordinary channels the same server trust so their negative control
+	// fails only when the upstream requests the missing client certificate.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{RootCAs: pool}
+	http.DefaultTransport = transport
+	service.InitHttpClient()
+	// Requests must keep using the identity loaded at startup.
+	t.Setenv("TAILIN_MTLS_KEY_FILE", filepath.Join(t.TempDir(), "missing.key"))
+
+	ch := &model.Channel{Name: "tailin-test", Type: constant.ChannelTypeOpenAI, Key: "test-api-key", Status: common.ChannelStatusEnabled, Group: "default", Models: modelName, BaseURL: &upstream.URL}
+	ch.SetSetting(dto.ChannelSettings{MTLSProfile: dto.MTLSProfileTailin})
+	if variant != "valid" {
+		_, err := fetchChannelUpstreamModelIDs(ch)
+		if variant == "mismatched-key" {
+			require.ErrorContains(t, err, "certificate and key")
+		} else {
+			require.ErrorContains(t, err, "outside its validity period")
+		}
+		return
+	}
+
+	t.Run("Gemini certificate stays scoped to the selected channel", func(t *testing.T) {
+		channel := &model.Channel{Type: constant.ChannelTypeGemini, Key: "test-gemini-key", BaseURL: &gemini.URL}
+		for _, tc := range []struct{ profile, expected string }{
+			{"", "ordinary"},
+			{dto.MTLSProfileTailin, "authenticated"},
+			{"", "ordinary"},
+			{dto.MTLSProfileTailin, "authenticated"},
+		} {
+			channel.SetSetting(dto.ChannelSettings{MTLSProfile: tc.profile})
+			models, err := fetchChannelUpstreamModelIDs(channel)
+			require.NoError(t, err)
+			assert.Equal(t, []string{tc.expected}, models)
+		}
+	})
+
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Token{}, &model.ChannelMetric{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuditLog{}))
+	require.NoError(t, i18n.Init())
+	common.LogConsumeEnabled, common.MemoryCacheEnabled, common.RetryTimes = false, false, 0
+	constant.StreamingTimeout = 5
+	operation_setting.GetQuotaSetting().EnableFreeModelPreConsume = false
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"test-tailin-chat":0}`))
+	user := &model.User{Username: "tailin-test", Role: common.RoleAdminUser, Group: "default", Quota: 100000}
+	require.NoError(t, db.Create(user).Error)
+	setting := *ch.Setting
+	ch.Setting = nil
+	require.NoError(t, ch.Insert())
+	t.Run("partial updates bind only supported channels", func(t *testing.T) {
+		require.NoError(t, authz.Init(db))
+		require.NoError(t, authz.SetUserPermissions(user.Id, authz.PermissionsMap{
+			authz.ResourceChannel: {authz.ActionWrite: true, authz.ActionSensitiveWrite: true},
+		}))
+		c, w := newAuthenticatedContext(t, http.MethodPut, "/api/channel/", gin.H{"id": ch.Id, "setting": setting}, user.Id)
+		c.Set("role", user.Role)
+		UpdateChannel(c)
+		response := decodeAPIResponse(t, w)
+		require.True(t, response.Success, response.Message)
+
+		c, w = newAuthenticatedContext(t, http.MethodPut, "/api/channel/", gin.H{"id": ch.Id, "type": constant.ChannelTypeOllama}, user.Id)
+		c.Set("role", user.Role)
+		UpdateChannel(c)
+		response = decodeAPIResponse(t, w)
+		require.False(t, response.Success)
+		require.Contains(t, response.Message, "does not support outbound mTLS")
+	})
+	ch, err = model.GetChannelById(ch.Id, true)
+	require.NoError(t, err)
+	require.Equal(t, constant.ChannelTypeOpenAI, ch.Type)
+	require.Equal(t, dto.MTLSProfileTailin, ch.GetSetting().MTLSProfile)
+
+	for _, stream := range []bool{false, true} {
+		t.Run("relay/stream="+strconv.FormatBool(stream), func(t *testing.T) {
+			c, w := newAuthenticatedContext(t, http.MethodPost, "/v1/chat/completions", gin.H{
+				"model": modelName, "messages": []gin.H{{"role": "user", "content": "hello"}}, "stream": stream,
+			}, user.Id)
+			common.SetContextKey(c, constant.ContextKeyUserGroup, user.Group)
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, user.Group)
+			common.SetContextKey(c, constant.ContextKeyTokenGroup, user.Group)
+			common.SetContextKey(c, constant.ContextKeyUserQuota, user.Quota)
+			require.Nil(t, middleware.SetupContextForSelectedChannel(c, ch, modelName))
+			Relay(c, types.RelayFormatOpenAI)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			if stream {
+				assert.Contains(t, w.Header().Get("Content-Type"), "text/event-stream")
+				assert.Contains(t, w.Body.String(), "stream via mTLS")
+				assert.Contains(t, w.Body.String(), "data: [DONE]")
+			} else {
+				assert.Contains(t, w.Body.String(), "chat via mTLS")
+			}
+		})
+	}
+	t.Run("channel test", func(t *testing.T) {
+		result := testChannel(t.Context(), ch, user.Id, modelName, "", false)
+		require.NoError(t, result.localErr)
+		require.Nil(t, result.newAPIError)
+	})
+	t.Run("saved and preview model lists", func(t *testing.T) {
+		c, w := newAuthenticatedContext(t, http.MethodGet, "/api/channel/fetch_models/"+strconv.Itoa(ch.Id), nil, user.Id)
+		c.AddParam("id", strconv.Itoa(ch.Id))
+		FetchUpstreamModels(c)
+		require.JSONEq(t, `{"success":true,"message":"","data":["test-tailin-chat"]}`, w.Body.String())
+		c, w = newAuthenticatedContext(t, http.MethodPost, "/api/channel/fetch_models", gin.H{
+			"type": ch.Type, "key": ch.Key, "base_url": upstream.URL, "mtls_profile": "tailin",
+		}, user.Id)
+		FetchModels(c)
+		require.JSONEq(t, `{"success":true,"message":"","data":["test-tailin-chat"]}`, w.Body.String())
+	})
+	tailin := ch.GetSetting()
+	t.Run("unsupported stored binding", func(t *testing.T) {
+		unsupported := *ch
+		unsupported.Type = constant.ChannelTypeOllama
+		c, _ := newAuthenticatedContext(t, http.MethodPost, "/v1/chat/completions", nil, user.Id)
+		require.NotNil(t, middleware.SetupContextForSelectedChannel(c, &unsupported, modelName))
+		_, err := fetchChannelUpstreamModelIDs(&unsupported)
+		require.ErrorContains(t, err, "does not support outbound mTLS")
+	})
+	for _, tc := range []struct {
+		name, baseURL string
+		setting       dto.ChannelSettings
+		wantErr       string
+	}{
+		{"unbound channel", upstream.URL, dto.ChannelSettings{}, "certificate required"},
+		{"untrusted server certificate", untrusted.URL, tailin, "x509:"},
+		{"unlisted origin", forbidden.URL, tailin, "not allowed"},
+		{"cross origin redirect", upstream.URL + "/redirect", tailin, "307"},
+		{"explicit proxy", upstream.URL, dto.ChannelSettings{MTLSProfile: tailin.MTLSProfile, Proxy: forbidden.URL}, "direct connection"},
+		{"disabled verification", untrusted.URL, dto.ChannelSettings{MTLSProfile: tailin.MTLSProfile, TLSInsecureSkipVerify: true}, "certificate verification"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := &model.Channel{Type: ch.Type, Key: ch.Key, BaseURL: &tc.baseURL}
+			target.SetSetting(tc.setting)
+			_, err := fetchChannelUpstreamModelIDs(target)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+	t.Run("account endpoint and Host overrides", func(t *testing.T) {
+		account, err := common.Marshal(model.ChannelCredential{Key: ch.Key, BaseURL: forbidden.URL})
+		require.NoError(t, err)
+		target := &model.Channel{Type: ch.Type, Key: string(account), ChannelInfo: model.ChannelInfo{AccountCredentials: true}, BaseURL: &upstream.URL, Setting: ch.Setting}
+		_, err = fetchChannelUpstreamModelIDs(target)
+		require.ErrorContains(t, err, "not allowed")
+
+		header, err := common.Marshal(map[string]string{"Host": forbidden.Listener.Addr().String()})
+		require.NoError(t, err)
+		target = &model.Channel{Type: ch.Type, Key: ch.Key, BaseURL: &upstream.URL, Setting: ch.Setting, HeaderOverride: common.GetPointer(string(header))}
+		_, err = fetchChannelUpstreamModelIDs(target)
+		require.ErrorContains(t, err, "not allowed")
+	})
+	t.Run("realtime WebSocket", func(t *testing.T) {
+		c, _ := newAuthenticatedContext(t, http.MethodGet, "/v1/realtime", nil, user.Id)
+		info := &relaycommon.RelayInfo{
+			RelayMode: relayconstant.RelayModeRealtime, RequestURLPath: "/v1/realtime",
+			ChannelMeta: &relaycommon.ChannelMeta{ChannelType: ch.Type, ChannelBaseUrl: forbidden.URL, ChannelSetting: tailin},
+		}
+		_, err := (&openai.Adaptor{}).DoRequest(c, info, nil)
+		require.ErrorContains(t, err, "do not support WebSockets")
+	})
+	assert.Zero(t, forbiddenHandshakes.Load(), "no TLS handshakes may reach the unlisted origin")
+}
 
 func TestRelayKeepAliveDuringImagePreparation(t *testing.T) {
 	settings := operation_setting.GetGeneralSetting()

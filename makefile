@@ -7,8 +7,10 @@ DEV_API_SERVICE = new-api
 DEV_POSTGRES_DB = new-api
 DEV_POSTGRES_USER = root
 DEV_SQLITE_PATH ?= one-api.db
+TAILIN_IMAGE ?= mass-new-api:tailin-private
+TAILIN_PLATFORMS ?= linux/amd64,linux/arm64
 
-.PHONY: all build-web build-all-web start-api dev dev-api dev-api-rebuild dev-web reset-setup test
+.PHONY: all build-web build-all-web build-tailin-private start-api dev dev-api dev-api-rebuild dev-web reset-setup test
 
 all: build-all-web start-api
 
@@ -18,6 +20,11 @@ build-web:
 	@cd $(WEB_DIR) && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$$(cat ../VERSION) bun run build
 
 build-all-web: build-web
+
+# Anyone with this image can extract the client key. Use a trusted local builder.
+build-tailin-private:
+	@docker buildx build --load \
+		--platform "$(TAILIN_PLATFORMS)" --tag "$(TAILIN_IMAGE)" .
 
 start-api:
 	@echo "Starting api dev server..."

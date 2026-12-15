@@ -1747,6 +1747,85 @@ test('an Ollama channel marks a saved OpenAI-compatible chat setting in Request 
   })
 })
 
+test('a new channel uses the selected Tailin certificate for model discovery and saves the same binding', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: ['tailin-model'] } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness />)
+  await user.click(screen.getByRole('option', { name: /^OpenAI / }))
+  fireEvent.change(screen.getByLabelText('API Key *'), {
+    target: { value: 'test-key' },
+  })
+  fireEvent.change(screen.getByRole('textbox', { name: /Base URL/ }), {
+    target: { value: 'https://tailin.example' },
+  })
+  await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
+  const certificate = screen.getByRole('switch', {
+    name: 'Use Tailin client certificate',
+  })
+  const proxy = screen.getByLabelText('Proxy Address')
+  fireEvent.change(proxy, { target: { value: 'https://proxy.example' } })
+  expect(certificate).toHaveAttribute('aria-disabled', 'true')
+  fireEvent.change(proxy, { target: { value: '' } })
+  await user.click(certificate)
+  expect(certificate).toBeChecked()
+  expect(proxy).toBeDisabled()
+  expect(
+    screen.getByRole('switch', { name: 'Skip Upstream TLS Verification' })
+  ).toHaveAttribute('aria-disabled', 'true')
+  await user.click(screen.getByRole('tab', { name: /Connection & Models/ }))
+  expect(
+    screen.getByRole('switch', { name: 'Responses WebSocket' })
+  ).toHaveAttribute('aria-disabled', 'true')
+  await user.click(screen.getByRole('button', { name: 'Fetch from Upstream' }))
+  await user.click(
+    await screen.findByRole('checkbox', { name: 'tailin-model' })
+  )
+  expect(post).toHaveBeenCalledWith(
+    '/api/channel/fetch_models',
+    expect.objectContaining({
+      mtls_profile: 'tailin',
+      base_url: 'https://tailin.example',
+    }),
+    expect.anything()
+  )
+  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
+  await waitFor(() =>
+    expect(post.mock.calls.some(([url]) => url === '/api/channel')).toBe(true)
+  )
+  const payload = post.mock.calls.find(
+    ([url]) => url === '/api/channel'
+  )?.[1] as { channel: { setting: string } }
+  expect(JSON.parse(payload.channel.setting)).toHaveProperty(
+    'mtls_profile',
+    'tailin'
+  )
+})
+
+test('turning off a saved Tailin certificate removes the binding and re-enables proxy settings', async () => {
+  editingChannel = { ...editingChannel, setting: '{"mtls_profile":"tailin"}' }
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  const otherTab = screen.getByRole('tab', { name: /Other Settings/ })
+  expect(otherTab).toHaveAccessibleName(/Configured/)
+  await user.click(otherTab)
+  const certificate = screen.getByRole('switch', {
+    name: 'Use Tailin client certificate',
+  })
+  expect(certificate).toBeChecked()
+  await user.click(certificate)
+  expect(screen.getByLabelText('Proxy Address')).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const payload = put.mock.calls[0]?.[1] as { setting: string }
+  expect(JSON.parse(payload.setting)).not.toHaveProperty('mtls_profile')
+})
+
 test('a saved upstream TLS verification skip marks Other Settings and turning it off saves the setting without it', async () => {
   editingChannel = {
     ...editingChannel,
@@ -2127,6 +2206,7 @@ test('advanced custom edits preview draft connection settings with the saved key
 })
 
 test('an operator without sensitive write permission can discover saved models and update routing', async () => {
+  editingChannel = { ...editingChannel, setting: '{"mtls_profile":"tailin"}' }
   useAuthStore.setState({
     auth: {
       ...originalAuth,
@@ -2175,6 +2255,11 @@ test('an operator without sensitive write permission can discover saved models a
   expect(thinking).not.toBeChecked()
   await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
   expect(screen.getByLabelText('Proxy Address')).toBeDisabled()
+  const certificate = screen.getByRole('switch', {
+    name: 'Use Tailin client certificate',
+  })
+  expect(certificate).toBeChecked()
+  expect(certificate).toHaveAttribute('aria-disabled', 'true')
   await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
   fireEvent.change(screen.getByLabelText('Priority'), {
     target: { value: '8' },

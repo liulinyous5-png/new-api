@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -63,12 +64,14 @@ func TestChannelCredentialDatabaseRoundTrip(t *testing.T) {
 			fallback := "https://fallback.example"
 			channel.BaseURL = &fallback
 			channel.ChannelInfo.AccountCredentials = true
+			channel.SetSetting(dto.ChannelSettings{MTLSProfile: dto.MTLSProfileTailin})
 			require.NoError(t, channel.NormalizeAccountCredentials())
 			channel.ChannelInfo.MultiKeyStatusList = map[int]int{0: common.ChannelStatusManuallyDisabled}
 			require.NoError(t, channel.Update())
 			for _, index := range []int{1, 2, 1} {
 				loaded, err := GetChannelById(channel.Id, true)
 				require.NoError(t, err)
+				assert.Equal(t, dto.MTLSProfileTailin, loaded.GetSetting().MTLSProfile)
 				assert.Equal(t, channel.Key, loaded.Key)
 				assert.True(t, loaded.ChannelInfo.AccountCredentials)
 				assert.Equal(t, 3, loaded.ChannelInfo.MultiKeySize)

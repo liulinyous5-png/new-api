@@ -365,6 +365,10 @@ func getFetchModelsResponseBody(method string, requestURL string, channel *model
 }
 
 func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
+	settings := channel.GetSetting()
+	if err := channel.ValidateMTLSBinding(settings.MTLSProfile); err != nil {
+		return nil, err
+	}
 	if channel.UsesAccountCredentials() {
 		entry, _, apiErr := channel.GetNextEnabledKey()
 		if apiErr != nil {
@@ -385,9 +389,9 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 	}
 
 	if channel.Type == constant.ChannelTypeTaskPlugin {
-		plugin, ok := jsplugin.DefaultRegistry.Get(channel.GetSetting().TaskPluginKey)
+		plugin, ok := jsplugin.DefaultRegistry.Get(settings.TaskPluginKey)
 		if !ok {
-			return nil, fmt.Errorf("task plugin %q is not registered", channel.GetSetting().TaskPluginKey)
+			return nil, fmt.Errorf("task plugin %q is not registered", settings.TaskPluginKey)
 		}
 		return normalizeModelNames(plugin.Meta.Models), nil
 	}
@@ -413,7 +417,7 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 			return nil, fmt.Errorf("failed to get channel key: %w", apiErr)
 		}
 		key = strings.TrimSpace(key)
-		models, err := gemini.FetchGeminiModels(baseURL, key, channel.GetSetting())
+		models, err := gemini.FetchGeminiModels(baseURL, key, settings)
 		if err != nil {
 			return nil, err
 		}
