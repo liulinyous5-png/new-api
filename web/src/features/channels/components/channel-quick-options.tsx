@@ -28,7 +28,10 @@ import { ChannelHealthSource } from '@/features/system-settings/request-policies
 import { cn } from '@/lib/utils'
 
 import { CHANNEL_TYPE_TASK_PLUGIN, MODEL_FETCHABLE_TYPES } from '../constants'
-import type { ChannelFormValues } from '../lib/channel-form'
+import {
+  requiresBodyPassthrough,
+  type ChannelFormValues,
+} from '../lib/channel-form'
 import {
   getHeaderPassthroughState,
   setHeaderPassthrough,
@@ -71,6 +74,7 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
   const form = props.form ?? formContext
   const [
     passthrough,
+    legacyVertexPassthrough,
     headerOverride,
     autoBan,
     modelCheck,
@@ -80,6 +84,7 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
     control: form.control,
     name: [
       'pass_through_body_enabled',
+      'legacy_vertex_passthrough',
       'header_override',
       'auto_ban',
       'upstream_model_update_check_enabled',
@@ -88,6 +93,10 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
     ],
   })
   const sensitiveDisabled = props.sensitiveLocked || props.disabled
+  const bodyPassthroughLocked = requiresBodyPassthrough({
+    type: props.channelType,
+    legacy_vertex_passthrough: legacyVertexPassthrough,
+  })
   const setOption = (
     name:
       | 'pass_through_body_enabled'
@@ -110,10 +119,14 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
     options.push({
       key: 'passthrough',
       label: t('Pass Through Body'),
-      description: t(
-        'Preserve upstream-specific fields when API formats match; bypasses model redirect, parameter override and format conversion'
-      ),
-      checked: passthrough === true,
+      description: bodyPassthroughLocked
+        ? t(
+            'This Vertex AI channel always forwards the original request body. Format conversion and parameter overrides are disabled.'
+          )
+        : t(
+            'Preserve upstream-specific fields when API formats match; bypasses model redirect, parameter override and format conversion'
+          ),
+      checked: bodyPassthroughLocked || passthrough === true,
       onCheckedChange: (value) => {
         if (!value) {
           setOption('pass_through_body_enabled', false)
@@ -123,7 +136,7 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
           if (confirmed) setOption('pass_through_body_enabled', true)
         })
       },
-      disabled: sensitiveDisabled,
+      disabled: sensitiveDisabled || bodyPassthroughLocked,
     })
     options.push({
       key: 'passthrough-headers',

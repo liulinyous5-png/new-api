@@ -40,7 +40,7 @@ func RequireChannelScope() gin.HandlerFunc {
 		}
 		path := c.FullPath()
 		if path == "/api/channel/priority/reorder" || path == "/api/channel/fix" {
-			abortWithWebMessage(c, http.StatusForbidden, "CHANNEL_SCOPE_DENIED", common.NewMessage("This operation requires access to all channel types"))
+			abortWithWebMessage(c, http.StatusForbidden, "CHANNEL_SCOPE_DENIED", common.NewMessage("This operation requires super administrator privileges"))
 			return
 		}
 		if c.Request.Method == http.MethodGet {
@@ -72,7 +72,7 @@ func RequireChannelScope() gin.HandlerFunc {
 		body, err := c.GetRawData()
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
 		if err != nil || common.Unmarshal(body, &req) != nil {
-			if path == "/api/channel/group_fallback" && c.Request.Method == http.MethodDelete {
+			if err == nil && len(bytes.TrimSpace(body)) == 0 && path == "/api/channel/group_fallback" && c.Request.Method == http.MethodDelete {
 				req.ChannelType, _ = strconv.Atoi(c.Query("channel_type"))
 				req.GroupName = c.Query("group_name")
 				if req.GroupName == "" {
@@ -170,14 +170,11 @@ func LoadChannelScope() gin.HandlerFunc {
 }
 
 func loadChannelScope(c *gin.Context) bool {
-	scope := model.ChannelScope{Mode: "all", Types: []int{}}
-	if c.GetInt("role") != common.RoleRootUser {
-		var err error
-		scope, err = model.GetAdminChannelScope(c.GetInt("id"))
-		if err != nil {
-			abortWithWebMessage(c, http.StatusForbidden, "CHANNEL_SCOPE_DENIED", common.NewMessage("Channel visibility could not be verified"))
-			return false
-		}
+	scope, err := model.GetAdminChannelScope(c.GetInt("id"))
+	expectRestricted := c.GetInt("role") != common.RoleRootUser
+	if err != nil || scope.Restricted() != expectRestricted {
+		abortWithWebMessage(c, http.StatusForbidden, "CHANNEL_SCOPE_DENIED", common.NewMessage("Channel visibility could not be verified"))
+		return false
 	}
 	c.Request = c.Request.WithContext(model.WithChannelScope(c.Request.Context(), scope))
 	return true

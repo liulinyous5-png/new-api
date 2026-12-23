@@ -29,7 +29,9 @@ import {
   useCanEditModelPricing,
   invalidateModelPricing,
 } from '@/features/model-pricing/api'
+import { canAccessAllChannels } from '@/lib/admin-permissions'
 import { createServerError, getServerMessage } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { deleteModel, deleteModels } from '../../api'
 import type { Model } from '../../types'
@@ -46,9 +48,11 @@ export function ModelDeleteDialog(props: ModelDeleteDialogProps) {
   const checkboxId = useId()
   const pricingCheckboxId = useId()
   const canEditPricing = useCanEditModelPricing()
-  const supportsChannelRemoval = props.models.every(
-    (model) => model.name_rule === 0
+  const hasGlobalAccess = useAuthStore((state) =>
+    canAccessAllChannels(state.auth.user)
   )
+  const supportsChannelRemoval =
+    hasGlobalAccess && props.models.every((model) => model.name_rule === 0)
   const [removePricing, setRemovePricing] = useState(false)
   const [removeFromChannels, setRemoveFromChannels] = useState(false)
   const client = useQueryClient()
@@ -125,7 +129,9 @@ export function ModelDeleteDialog(props: ModelDeleteDialogProps) {
             {t('Also remove from all channels')}
             {!supportsChannelRemoval && (
               <span className='text-muted-foreground text-xs font-normal'>
-                {t('Only available for exact matching')}
+                {hasGlobalAccess
+                  ? t('Only available for exact matching')
+                  : t('This operation requires super administrator privileges')}
               </span>
             )}
           </Label>

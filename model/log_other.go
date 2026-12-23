@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -224,6 +225,71 @@ func normalizeLegacyRejectReason(values map[string]json.RawMessage) bool {
 	values[logOtherAdminInfoKey] = encodedAdminInfo
 	delete(values, "reject_reason")
 	return true
+}
+
+// A log for a visible channel can include earlier attempts on other channels.
+// Use the same ID set as the log query, including when exporting to a stream.
+func (f *LogFilter) restrictLogChannelDetails(log *Log) {
+	if f.visibleChannels == nil || log.Other == "" {
+		return
+	}
+	var fields map[string]json.RawMessage
+	if common.UnmarshalJsonStr(log.Other, &fields) != nil {
+		log.Other = "{}"
+		return
+	}
+	// The canonical channel name and ID are resolved from the visible row.
+	delete(fields, "channel_id")
+	delete(fields, "channel_name")
+	delete(fields, "channel_type")
+	var admin map[string]json.RawMessage
+	if raw, ok := fields[logOtherAdminInfoKey]; ok && common.Unmarshal(raw, &admin) != nil {
+		delete(fields, logOtherAdminInfoKey)
+		admin = nil
+	}
+	if raw, ok := admin["use_channel"]; ok {
+		var chain []string
+		if common.Unmarshal(raw, &chain) != nil {
+			delete(admin, "use_channel")
+		} else {
+			chain = slices.DeleteFunc(chain, func(id string) bool {
+				n, err := strconv.Atoi(id)
+				return err != nil || !f.visibleChannels[n]
+			})
+			admin["use_channel"], _ = common.Marshal(chain)
+		}
+	}
+	if raw, ok := admin["channel_affinity"]; ok {
+		var affinity struct {
+			ChannelID int `json:"channel_id"`
+		}
+		if common.Unmarshal(raw, &affinity) != nil || !f.visibleChannels[affinity.ChannelID] {
+			delete(admin, "channel_affinity")
+		}
+	}
+	if raw, ok := admin["request_policy"]; ok {
+		var events []json.RawMessage
+		if common.Unmarshal(raw, &events) != nil {
+			delete(admin, "request_policy")
+		} else {
+			events = slices.DeleteFunc(events, func(event json.RawMessage) bool {
+				var hop struct {
+					ChannelID int `json:"channel_id"`
+				}
+				return common.Unmarshal(event, &hop) != nil || (hop.ChannelID != 0 && !f.visibleChannels[hop.ChannelID])
+			})
+			admin["request_policy"], _ = common.Marshal(events)
+		}
+	}
+	if admin != nil {
+		fields[logOtherAdminInfoKey], _ = common.Marshal(admin)
+	}
+	data, err := common.Marshal(fields)
+	if err != nil {
+		log.Other = "{}"
+		return
+	}
+	log.Other = string(data)
 }
 
 // formatLogOtherJSON applies the role projection while keeping untouched JSON

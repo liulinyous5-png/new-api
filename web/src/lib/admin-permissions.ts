@@ -23,6 +23,13 @@ import { ROLE } from './roles'
 export type AdminChannelScope = { mode: 'all' | 'selected'; types: number[] }
 export const ALL_CHANNEL_TYPES: AdminChannelScope = { mode: 'all', types: [] }
 
+// Access to every channel type still limits an administrator to their own channels.
+export function canAccessAllChannels(
+  user: AuthUser | null | undefined
+): boolean {
+  return user?.role === ROLE.SUPER_ADMIN
+}
+
 export function hasAllChannelTypes(user: AuthUser | null | undefined): boolean {
   const scope = user?.permissions?.admin_channel_scope
   return (

@@ -55,8 +55,8 @@ import {
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
+  canAccessAllChannels,
   hasPermission,
-  hasAllChannelTypes,
 } from '@/lib/admin-permissions'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -92,6 +92,7 @@ export function ChannelsPrimaryButtons() {
   const [showConsistencyDialog, setShowConsistencyDialog] = useState(false)
   const [isRepairingConsistency, setIsRepairingConsistency] = useState(false)
   const currentUser = useAuthStore((s) => s.auth.user)
+  const hasGlobalAccess = canAccessAllChannels(currentUser)
   const canEditSensitive = hasPermission(
     currentUser,
     ADMIN_PERMISSION_RESOURCES.CHANNEL,
@@ -258,7 +259,7 @@ export function ChannelsPrimaryButtons() {
             <DropdownMenuSeparator />
 
             <DropdownMenuItem
-              disabled={!hasAllChannelTypes(currentUser)}
+              disabled={!hasGlobalAccess}
               onSelect={(e) => {
                 e.preventDefault()
                 setShowConsistencyDialog(true)
@@ -290,9 +291,11 @@ export function ChannelsPrimaryButtons() {
         </DropdownMenu>
       </div>
 
-      {!hasAllChannelTypes(currentUser) && (
+      {!hasGlobalAccess && (
         <p className='text-muted-foreground text-xs'>
-          {t('Bulk operations only affect channels in your visibility scope.')}
+          {t(
+            'Only channels you created are visible and included in bulk actions.'
+          )}
         </p>
       )}
       <ConfirmDialog
@@ -314,7 +317,7 @@ export function ChannelsPrimaryButtons() {
       />
 
       <ConfirmDialog
-        open={showConsistencyDialog}
+        open={showConsistencyDialog && hasGlobalAccess}
         onOpenChange={setShowConsistencyDialog}
         title={t('Repair channel consistency?')}
         desc={t(

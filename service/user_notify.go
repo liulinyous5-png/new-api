@@ -10,39 +10,49 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 )
 
-// NotifyChannelWatchers sends a channel notice (a channel disabled or enabled
-// automatically, or a test of all channels finished) to every administrator
-// who receives channel notices. Until they choose, the root user receives them
-// and other administrators do not. render builds the subject and content in
-// the recipient's saved language; an empty language means DEFAULT_LANGUAGE.
-func NotifyChannelWatchers(notifyType string, render func(lang string) (subject string, content string)) {
+// NotifyChannelWatchers sends channel details only to authorized subscribers.
+// A test completion contains no channel details and uses channelID zero.
+func NotifyChannelWatchers(notifyType string, channelID int, render func(lang string) (subject string, content string)) {
+	var channel model.Channel
+	if notifyType != dto.NotifyTypeChannelTest {
+		if channelID <= 0 {
+			return
+		}
+		if err := model.DB.Select("id", "type", "creator_id").First(&channel, channelID).Error; err != nil {
+			common.SysLog(common.LogText("failed to check channel visibility for notification: %v", err))
+			return
+		}
+	}
 	notifyAdmins(notifyType, func(role int, setting dto.UserSetting) bool {
 		if setting.ChannelNotifyEnabled != nil {
 			return *setting.ChannelNotifyEnabled
 		}
 		return role == common.RoleRootUser
-	}, render)
+	}, func(lang string, scope model.ChannelScope) (string, string) {
+		if notifyType != dto.NotifyTypeChannelTest && !scope.AllowsChannel(&channel) {
+			return "", ""
+		}
+		return render(lang)
+	})
 }
 
-// NotifyUpstreamModelUpdateWatchers sends the upstream model update notice to
-// every administrator who enabled it. render builds the subject and content in
-// the recipient's saved language; an empty language means DEFAULT_LANGUAGE.
-func NotifyUpstreamModelUpdateWatchers(render func(lang string) (subject string, content string)) {
+// NotifyUpstreamModelUpdateWatchers renders a separate summary for each subscriber.
+func NotifyUpstreamModelUpdateWatchers(render func(lang string, scope model.ChannelScope) (subject string, content string)) {
 	sentCount := notifyAdmins(dto.NotifyTypeChannelUpdate, func(_ int, setting dto.UserSetting) bool {
 		return setting.UpstreamModelUpdateNotifyEnabled
 	}, render)
 	common.SysLog(common.LogText("upstream model update notifications sent: %d", sentCount))
 }
 
-// notifyAdmins sends a notice to each enabled administrator for whom receives
-// returns true, and returns how many notices it sent.
-func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSetting) bool, render func(lang string) (subject string, content string)) int {
+// An empty subject and content mean there is no visible event for this recipient.
+func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSetting) bool, render func(lang string, scope model.ChannelScope) (subject string, content string)) int {
 	var users []model.User
 	if err := model.DB.
-		Select("id", "email", "role", "status", "setting").
+		Select("id", "email", "role", "status", "setting", "admin_channel_scope").
 		Where("status = ? AND role >= ?", common.UserStatusEnabled, common.RoleAdminUser).
 		Find(&users).Error; err != nil {
 		common.SysLog(common.LogText("failed to query administrators to notify: %s", err.Error()))
@@ -55,7 +65,14 @@ func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSet
 		if !receives(user.Role, userSetting) {
 			continue
 		}
-		subject, content := render(userSetting.Language)
+		scope, err := user.ChannelScope()
+		if notifyType != dto.NotifyTypeChannelTest && (err != nil || !authz.Can(user.Id, user.Role, authz.ChannelRead)) {
+			continue
+		}
+		subject, content := render(userSetting.Language, scope)
+		if subject == "" && content == "" {
+			continue
+		}
 		if err := NotifyUser(user.Id, user.Email, userSetting, dto.NewNotify(notifyType, subject, content, nil)); err != nil {
 			common.SysLog(common.LogText("failed to send notice %s to user %d: %s", notifyType, user.Id, err.Error()))
 			continue

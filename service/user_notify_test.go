@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/glebarez/sqlite"
@@ -97,11 +98,11 @@ func TestQuotaReminderFiresOncePerDrop(t *testing.T) {
 	}
 }
 
-// Channel notices go to every enabled administrator whose channel switch is
-// on, in that administrator's saved language. Until an administrator chooses,
-// root receives them and other administrators do not; other users never do.
+// Subscribers receive details only for visible channels. A generic completion
+// notice still reaches everyone who opted in, in their preferred language.
 func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 	previousDB := model.DB
+	previousMaster := common.IsMasterNode
 	previousCache, previousRedis := common.MemoryCacheEnabled, common.RedisEnabled
 	previousNotifyLimit := constant.NotifyLimitCount
 	previousClient, previousWorker := httpClient, system_setting.WorkerUrl
@@ -109,6 +110,7 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 	previousFetch := *fetch
 	t.Cleanup(func() {
 		model.DB = previousDB
+		common.IsMasterNode = previousMaster
 		common.MemoryCacheEnabled, common.RedisEnabled = previousCache, previousRedis
 		constant.NotifyLimitCount = previousNotifyLimit
 		httpClient, system_setting.WorkerUrl = previousClient, previousWorker
@@ -120,8 +122,11 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
-	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}))
+	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}, &model.CasbinRule{}, &model.AuthzRole{}))
 	model.DB = database
+	common.IsMasterNode = true
+	require.NoError(t, authz.Init(database))
+	common.IsMasterNode = false // Do not trigger a separately configured monitoring webhook.
 	common.MemoryCacheEnabled, common.RedisEnabled = false, false
 	constant.NotifyLimitCount = 100
 
@@ -142,6 +147,7 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 	fetch.EnableSSRFProtection = false
 
 	on, off := true, false
+	var ownerID int
 	for _, user := range []struct {
 		name     string
 		role     int
@@ -153,6 +159,7 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 		{"root-turned-off", common.RoleRootUser, common.UserStatusEnabled, &off, ""},
 		{"admin-never-chose", common.RoleAdminUser, common.UserStatusEnabled, nil, ""},
 		{"admin-turned-on", common.RoleAdminUser, common.UserStatusEnabled, &on, "zhCN"},
+		{"other-admin", common.RoleAdminUser, common.UserStatusEnabled, &on, ""},
 		{"disabled-admin-turned-on", common.RoleAdminUser, common.UserStatusDisabled, &on, ""},
 		{"user-with-switch-stored-on", common.RoleCommonUser, common.UserStatusEnabled, &on, ""},
 	} {
@@ -163,14 +170,28 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 			Language:             user.language,
 		})
 		require.NoError(t, err)
-		require.NoError(t, database.Create(&model.User{Username: user.name, Role: user.role, Status: user.status, Setting: string(setting), AffCode: user.name}).Error)
+		account := model.User{Username: user.name, Role: user.role, Status: user.status, Setting: string(setting), AffCode: user.name}
+		require.NoError(t, database.Create(&account).Error)
+		if user.name == "admin-turned-on" {
+			ownerID = account.Id
+		}
 	}
-	channel := &model.Channel{Name: "notice-review", Key: "fixture-key", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "test-model"}
+	require.Positive(t, ownerID)
+	channel := &model.Channel{CreatorID: ownerID, Name: "notice-review", Key: "fixture-key", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "test-model"}
 	require.NoError(t, channel.Insert())
 
 	DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, "upstream failed")
 	EnableChannel(channel.Id, "", channel.Name)
-	NotifyChannelWatchers(dto.NotifyTypeChannelTest, func(lang string) (string, string) {
+	require.NoError(t, model.SetAdminChannelScopeInTx(database, ownerID, model.ChannelScope{Mode: "selected", Types: []int{14}}))
+	NotifyChannelWatchers(dto.NotifyTypeTTFTAlert, channel.Id, func(string) (string, string) {
+		return "type-restricted", channel.Name
+	})
+	require.NoError(t, model.SetAdminChannelScopeInTx(database, ownerID, model.ChannelScope{Mode: "all"}))
+	require.NoError(t, authz.SetUserPermissions(ownerID, authz.PermissionsMap{"channel": {"read": false}}))
+	NotifyChannelWatchers(dto.NotifyTypeChannelAutoDisableAlert, channel.Id, func(string) (string, string) {
+		return "read-revoked", channel.Name
+	})
+	NotifyChannelWatchers(dto.NotifyTypeChannelTest, 0, func(lang string) (string, string) {
 		return i18n.Translate(lang, i18n.MsgChannelTestCompletedSubject), i18n.Translate(lang, i18n.MsgChannelTestCompletedContent)
 	})
 
@@ -180,6 +201,8 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 		"root-never-chose": {
 			fmt.Sprintf(`%s Channel "notice-review" (#%d) has been disabled`, disabledType, channel.Id),
 			fmt.Sprintf(`%s Channel "notice-review" (#%d) has been enabled`, enabledType, channel.Id),
+			dto.NotifyTypeTTFTAlert + " type-restricted",
+			dto.NotifyTypeChannelAutoDisableAlert + " read-revoked",
 			"channel_test Channel test completed",
 		},
 		"admin-turned-on": {
@@ -187,5 +210,6 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 			fmt.Sprintf("%s 通道「notice-review」（#%d）已被启用", enabledType, channel.Id),
 			"channel_test 通道测试完成",
 		},
+		"other-admin": {"channel_test Channel test completed"},
 	}, received)
 }

@@ -81,6 +81,7 @@ const originalPointerMethods = pointerMethods.map(
     ] as const
 )
 afterEach(() => {
+  useAuthStore.getState().auth.reset()
   vi.unstubAllGlobals()
   for (const [name, descriptor] of originalPointerMethods) {
     if (descriptor) {
@@ -731,9 +732,45 @@ test('the compact more-actions button opens by keyboard and restores focus on Es
   expect(
     await screen.findByRole('menuitem', { name: 'Test All Channels' })
   ).toBeVisible()
+  expect(
+    screen.getByRole('menuitem', { name: 'Repair Channel Consistency' })
+  ).not.toHaveAttribute('aria-disabled', 'true')
   await user.keyboard('{Escape}')
   await waitFor(() => expect(more).toHaveFocus())
   expect(more).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('an admin with all channel types can create channels but cannot reorder or repair all channels', async () => {
+  useAuthStore.getState().auth.setUser({
+    id: 2,
+    username: 'admin',
+    role: 10,
+    permissions: {
+      admin_channel_scope: { mode: 'all', types: [] },
+      admin_permissions: {
+        channel: {
+          read: true,
+          write: true,
+          operate: true,
+          sensitive_write: true,
+        },
+      },
+    },
+  })
+  await mount('card', false)
+  const header = within(screen.getByRole('banner'))
+  expect(header.getByRole('button', { name: /Create Channel/ })).toBeEnabled()
+  expect(header.getByRole('button', { name: 'Drag mode' })).toBeDisabled()
+  expect(header.getByText(/Only channels you created/)).toBeVisible()
+  await userEvent
+    .setup()
+    .click(header.getByRole('button', { name: 'More actions' }))
+  expect(
+    await screen.findByRole('menuitem', { name: 'Repair Channel Consistency' })
+  ).toHaveAttribute('aria-disabled', 'true')
+  expect(
+    screen.getByRole('menuitem', { name: 'Delete All Disabled' })
+  ).not.toHaveAttribute('aria-disabled', 'true')
 })
 
 test('sorting a table column updates the header selection and remains active in card view', async () => {

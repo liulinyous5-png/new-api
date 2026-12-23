@@ -696,6 +696,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 // Username and Channel are administrator filters.
 type LogFilter struct {
 	ChannelScope      *ChannelScope
+	visibleChannels   map[int]bool
 	Type              int
 	StartTimestamp    int64
 	EndTimestamp      int64
@@ -708,21 +709,25 @@ type LogFilter struct {
 	UpstreamRequestId string
 }
 
-func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
+func (f *LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	return f.applyOn(tx, "logs")
 }
 
-func (f LogFilter) applyOn(tx *gorm.DB, table string) (*gorm.DB, error) {
+func (f *LogFilter) applyOn(tx *gorm.DB, table string) (*gorm.DB, error) {
 	column := func(name string) string { return table + "." + name }
 	if f.ChannelScope != nil && f.ChannelScope.Restricted() {
 		var ids []int
 		if err := f.ChannelScope.Apply(DB.Model(&Channel{})).Pluck("id", &ids).Error; err != nil {
 			return nil, err
 		}
+		f.visibleChannels = make(map[int]bool, len(ids))
+		for _, id := range ids {
+			f.visibleChannels[id] = true
+		}
 		tx = tx.Where("("+column("channel_id")+" IN ? OR "+column("channel_id")+" = 0)", ids)
 	}
 	var err error
-	if f.Type != LogTypeUnknown {
+	if table != "error_logs" && f.Type != LogTypeUnknown {
 		tx = tx.Where(column("type")+" = ?", f.Type)
 	}
 	if tx, err = applyExplicitLogTextFilter(tx, column("model_name"), f.ModelName); err != nil {
@@ -775,16 +780,17 @@ func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		assignDisplayLogIds(logs, startIdx)
 	}
-	if err = attachLogChannelNames(logs); err != nil {
+	if err = filter.attachLogChannelNames(logs); err != nil {
 		return logs, total, err
 	}
 
 	return logs, total, err
 }
 
-func attachLogChannelNames(logs []*Log) error {
+func (f LogFilter) attachLogChannelNames(logs []*Log) error {
 	channelIds := types.NewSet[int]()
 	for _, log := range logs {
+		f.restrictLogChannelDetails(log)
 		if log.ChannelId != 0 {
 			channelIds.Add(log.ChannelId)
 		}
@@ -848,16 +854,11 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 	return logs, total, err
 }
 
-func errorLogFilter(filter LogFilter) LogFilter {
-	filter.Type = LogTypeUnknown
-	return filter
-}
-
 func GetAllErrorLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
 	if !errorLogTableReady() {
 		return nil, 0, nil
 	}
-	tx, err := errorLogFilter(filter).applyOn(LOG_DB, "error_logs")
+	tx, err := filter.applyOn(LOG_DB, "error_logs")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -878,7 +879,7 @@ func GetAllErrorLogs(filter LogFilter, startIdx int, num int) (logs []*Log, tota
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		assignDisplayLogIds(logs, startIdx)
 	}
-	if err = attachLogChannelNames(logs); err != nil {
+	if err = filter.attachLogChannelNames(logs); err != nil {
 		return logs, total, err
 	}
 	return logs, total, nil
@@ -888,7 +889,7 @@ func GetUserErrorLogs(userId int, filter LogFilter, startIdx int, num int) (logs
 	if !errorLogTableReady() {
 		return nil, 0, nil
 	}
-	tx, err := errorLogFilter(filter).applyOn(LOG_DB.Where("error_logs.user_id = ?", userId), "error_logs")
+	tx, err := filter.applyOn(LOG_DB.Where("error_logs.user_id = ?", userId), "error_logs")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -936,6 +937,7 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 			}
 			log.ChannelName = name
 		}
+		filter.restrictLogChannelDetails(log)
 		log.Other = formatLogOtherJSON(log.Other, visibility)
 		return fn(log)
 	})
@@ -962,7 +964,7 @@ func StreamAllErrorLogs(ctx context.Context, filter LogFilter, role int, fn func
 	if !errorLogTableReady() {
 		return nil
 	}
-	tx, err := errorLogFilter(filter).applyOn(LOG_DB.WithContext(ctx), "error_logs")
+	tx, err := filter.applyOn(LOG_DB.WithContext(ctx), "error_logs")
 	if err != nil {
 		return err
 	}
@@ -982,6 +984,7 @@ func StreamAllErrorLogs(ctx context.Context, filter LogFilter, role int, fn func
 			}
 			log.ChannelName = name
 		}
+		filter.restrictLogChannelDetails(log)
 		log.Other = formatLogOtherJSON(log.Other, visibility)
 		return fn(log)
 	})
@@ -991,7 +994,7 @@ func StreamUserErrorLogs(ctx context.Context, userId int, filter LogFilter, fn f
 	if !errorLogTableReady() {
 		return nil
 	}
-	tx, err := errorLogFilter(filter).applyOn(LOG_DB.WithContext(ctx).Where("error_logs.user_id = ?", userId), "error_logs")
+	tx, err := filter.applyOn(LOG_DB.WithContext(ctx).Where("error_logs.user_id = ?", userId), "error_logs")
 	if err != nil {
 		return err
 	}

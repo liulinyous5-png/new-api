@@ -1,15 +1,13 @@
 package service
 
 import (
+	"cmp"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,69 +16,20 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 )
 
-// Credentials and their allowed destinations form a single deployment secret.
-// Replacing them takes effect on the next process start.
+// Channels opt in to the client identity loaded at process startup.
 var tailinMTLSProfile = sync.OnceValues(loadTailinMTLSProfile)
 
 type channelMTLSProfile struct {
-	tlsConfig   *tls.Config
-	authorities map[string]struct{}
-	notBefore   time.Time
-	notAfter    time.Time
+	tlsConfig *tls.Config
+	notBefore time.Time
+	notAfter  time.Time
 
 	mu      sync.Mutex
 	clients map[HTTPTransportPolicy]*http.Client
 }
 
-// mtlsAuthority accepts only exact DNS names or IP literals with an optional
-// numeric port. Both configuration and requests use the same canonical key.
-func mtlsAuthority(raw string) string {
-	if raw == "" || strings.ContainsAny(raw, "/?#@%*\\") || strings.HasSuffix(raw, ":") {
-		return ""
-	}
-	u, err := url.Parse("https://" + raw)
-	if err != nil || u.Host != raw {
-		return ""
-	}
-	host := u.Hostname()
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if strings.HasPrefix(raw, "[") != ip.Is6() {
-			return ""
-		}
-		host = ip.String()
-	} else {
-		if strings.HasPrefix(raw, "[") || len(host) > 253 {
-			return ""
-		}
-		for label := range strings.SplitSeq(host, ".") {
-			if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' ||
-				strings.Trim(label, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") != "" {
-				return ""
-			}
-		}
-		host = strings.ToLower(host)
-	}
-	port := u.Port()
-	if port == "" {
-		port = "443"
-	} else if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 || strconv.FormatUint(number, 10) != port {
-		return ""
-	}
-	return net.JoinHostPort(host, port)
-}
-
 func loadTailinMTLSProfile() (*channelMTLSProfile, error) {
-	profile := &channelMTLSProfile{
-		authorities: make(map[string]struct{}),
-		clients:     make(map[HTTPTransportPolicy]*http.Client),
-	}
-	for entry := range strings.SplitSeq(os.Getenv("TAILIN_MTLS_ALLOWED_HOSTS"), ",") {
-		authority := mtlsAuthority(strings.TrimSpace(entry))
-		if authority == "" {
-			return nil, errors.New("invalid or missing TAILIN_MTLS_ALLOWED_HOSTS")
-		}
-		profile.authorities[authority] = struct{}{}
-	}
+	profile := &channelMTLSProfile{clients: make(map[HTTPTransportPolicy]*http.Client)}
 	cert, err := tls.LoadX509KeyPair(os.Getenv("TAILIN_MTLS_CERT_FILE"), os.Getenv("TAILIN_MTLS_KEY_FILE"))
 	if err != nil {
 		return nil, errors.New("could not load the Tailin mTLS client certificate and key")
@@ -131,61 +80,56 @@ func getChannelMTLSClient(rawProxyURL string, settings dto.ChannelSettings, poli
 	if client := profile.clients[policy]; client != nil {
 		return client, nil
 	}
-	transport := &channelMTLSTransport{
-		profile: profile,
-		origins: make(map[string]http.RoundTripper, len(profile.authorities)),
-	}
-	for authority := range profile.authorities {
-		client := newHTTPClientFromTransportFactory(policy, func() *http.Transport {
-			tr := newRelayHTTPTransport()
-			tr.Proxy = nil
-			tr.TLSClientConfig = profile.tlsConfig.Clone()
-			return tr
-		})
-		transport.origins[authority] = client.Transport
-	}
-	client := newRelayHTTPClient(transport)
+	// net/http pools connections by destination. Keep these transports
+	// separate from ordinary channels, even for the same upstream.
+	client := newHTTPClientFromTransportFactory(policy, func() *http.Transport {
+		tr := newRelayHTTPTransport()
+		tr.Proxy = nil
+		tr.TLSClientConfig = profile.tlsConfig.Clone()
+		return tr
+	})
+	client.Transport = &channelMTLSTransport{profile: profile, transport: client.Transport}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	profile.clients[policy] = client
 	return client, nil
 }
 
 type channelMTLSTransport struct {
-	profile *channelMTLSProfile
-	origins map[string]http.RoundTripper
+	profile   *channelMTLSProfile
+	transport http.RoundTripper
 }
 
 func (t *channelMTLSTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	origin, err := t.originForRequest(req)
-	if err != nil {
+	if err := t.validateRequest(req); err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
 		return nil, err
 	}
-	return origin.RoundTrip(req)
+	return t.transport.RoundTrip(req)
 }
 
-func (t *channelMTLSTransport) originForRequest(req *http.Request) (http.RoundTripper, error) {
-	if req.URL == nil || req.URL.Scheme != "https" || req.URL.Opaque != "" || req.URL.User != nil {
-		return nil, errors.New("channel mTLS requires an HTTPS upstream URL without user information")
+func (t *channelMTLSTransport) validateRequest(req *http.Request) error {
+	if req.URL == nil || req.URL.Scheme != "https" || req.URL.Hostname() == "" || req.URL.Opaque != "" || req.URL.User != nil {
+		return errors.New("channel mTLS requires an HTTPS upstream URL without user information")
 	}
-	authority := mtlsAuthority(req.URL.Host)
-	origin := t.origins[authority]
-	if origin == nil || (req.Host != "" && req.Host != req.URL.Host && mtlsAuthority(req.Host) != authority) {
-		return nil, errors.New("upstream authority is not allowed by the channel mTLS profile")
+	// An explicit Host must still refer to the endpoint authenticated by TLS.
+	if req.Host != "" && req.Host != req.URL.Host {
+		host, err := url.Parse("https://" + req.Host)
+		if err != nil || host.Host != req.Host || !strings.EqualFold(host.Hostname(), req.URL.Hostname()) ||
+			cmp.Or(host.Port(), "443") != cmp.Or(req.URL.Port(), "443") {
+			return errors.New("channel mTLS requires the Host header to match the upstream URL")
+		}
 	}
 	if proxyURL, err := http.ProxyFromEnvironment(req); err != nil || proxyURL != nil {
-		return nil, errors.New("channel mTLS requires a direct connection; check NO_PROXY")
+		return errors.New("channel mTLS requires a direct connection; check NO_PROXY")
 	}
 	if now := time.Now(); now.Before(t.profile.notBefore) || !now.Before(t.profile.notAfter) {
-		return nil, errors.New("Tailin mTLS client certificate is outside its validity period")
+		return errors.New("Tailin mTLS client certificate is outside its validity period")
 	}
-	return origin, nil
+	return nil
 }
 
 func (t *channelMTLSTransport) CloseIdleConnections() {
-	for _, origin := range t.origins {
-		closeIdleConnections(origin)
-	}
+	closeIdleConnections(t.transport)
 }

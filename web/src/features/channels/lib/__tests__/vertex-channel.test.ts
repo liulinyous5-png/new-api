@@ -24,6 +24,7 @@ import {
   channelFormSchema,
   transformChannelToFormDefaults,
   transformFormDataToCreatePayload,
+  transformFormDataToUpdatePayload,
   type ChannelFormValues,
 } from '../channel-form'
 
@@ -50,6 +51,23 @@ function savedSettings(form: ChannelFormValues): Record<string, unknown> {
   )
   return JSON.parse(payload.channel.settings ?? '{}')
 }
+
+test('creating or converting a channel to Vertex AI always submits body passthrough enabled', () => {
+  const form = vertexAPIKeyForm({ pass_through_body_enabled: false })
+  const created = transformFormDataToCreatePayload(
+    channelFormSchema.parse(form)
+  )
+  const converted = transformFormDataToUpdatePayload(
+    channelFormSchema.parse({ ...form, is_editing: true }),
+    7
+  )
+  for (const payload of [created.channel, converted]) {
+    expect(JSON.parse(payload.setting ?? '{}').pass_through_body_enabled).toBe(
+      true
+    )
+    expect(payload).not.toHaveProperty('channel_info')
+  }
+})
 
 describe('Vertex AI API Key project ID', () => {
   test('saves the trimmed project ID in API Key mode', () => {

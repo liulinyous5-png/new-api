@@ -50,6 +50,5 @@ FROM runtime AS release
 FROM runtime AS tailin-private
 RUN install -d -m 0700 /etc/new-api/tailin
 COPY --chmod=0400 data/tailin/client.crt data/tailin/client.key /etc/new-api/tailin/
-ENV TAILIN_MTLS_ALLOWED_HOSTS=tailin2-api-7erq.applehelium.shop,tailin2-maas-770k.applehelium.shop \
-    TAILIN_MTLS_CERT_FILE=/etc/new-api/tailin/client.crt \
+ENV TAILIN_MTLS_CERT_FILE=/etc/new-api/tailin/client.crt \
     TAILIN_MTLS_KEY_FILE=/etc/new-api/tailin/client.key

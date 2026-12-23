@@ -88,7 +88,8 @@ func GetAllFlowQuotaDates(c *gin.Context) {
 		return
 	}
 	username := c.Query("username")
-	dates, err := model.GetFlowQuotaData(startTimestamp, endTimestamp, username, 0, c.GetInt("role"))
+	scope := model.ChannelScopeFromContext(c.Request.Context())
+	dates, err := model.GetFlowQuotaData(startTimestamp, endTimestamp, username, 0, c.GetInt("role"), scope)
 	if err != nil {
 		common.ApiError(c, err)
 		return

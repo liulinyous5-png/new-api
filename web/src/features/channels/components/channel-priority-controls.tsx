@@ -56,7 +56,7 @@ export function ChannelPriorityHandle(props: { id: number }) {
     hint = t('Disable tag grouping to drag channels')
   }
   if (controls.reason === 'permission') {
-    hint = t('You do not have permission to edit channels')
+    hint = t('This operation requires super administrator privileges')
   }
   if (controls.reason === 'busy') hint = t('Saving...')
   return (
@@ -177,7 +177,7 @@ export function ChannelPriorityModeToggle(props: {
   if (props.reason === 'sort') hint = t('Sort by priority to drag channels')
   if (props.reason === 'tag') hint = t('Disable tag grouping to drag channels')
   if (props.reason === 'permission') {
-    hint = t('You do not have permission to edit channels')
+    hint = t('This operation requires super administrator privileges')
   }
   if (props.reason === 'busy') hint = t('Saving...')
   return (

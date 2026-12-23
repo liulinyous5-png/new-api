@@ -47,7 +47,7 @@ import {
 } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
-import { hasPermission, hasAllChannelTypes } from '@/lib/admin-permissions'
+import { canAccessAllChannels } from '@/lib/admin-permissions'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -327,16 +327,15 @@ export function ChannelsTable() {
     storageKey: CHANNELS_VIEW_MODE_STORAGE_KEY,
     defaultMode: 'card',
   })
-  const user = useAuthStore((state) => state.auth.user)
+  const hasGlobalAccess = useAuthStore((state) =>
+    canAccessAllChannels(state.auth.user)
+  )
   const sortField = (sorting[0]?.id ??
     (idSort ? 'id' : 'priority')) as ChannelSortBy
   const sortDesc = sorting[0]?.desc ?? true
   const [reorderEnabled, setReorderEnabled] = useState(false)
   const canReorder =
-    sortField === 'priority' &&
-    !enableTagMode &&
-    hasAllChannelTypes(user) &&
-    hasPermission(user, 'channel', 'write')
+    sortField === 'priority' && !enableTagMode && hasGlobalAccess
   const reorderActive = reorderEnabled && canReorder
   useEffect(() => {
     if (!canReorder) setReorderEnabled(false)
@@ -372,7 +371,7 @@ export function ChannelsTable() {
   let dragReason: 'sort' | 'tag' | 'permission' | 'busy' | null = null
   if (sortField !== 'priority') dragReason = 'sort'
   else if (enableTagMode) dragReason = 'tag'
-  else if (!hasPermission(user, 'channel', 'write')) dragReason = 'permission'
+  else if (!hasGlobalAccess) dragReason = 'permission'
   else if (priorityOrder.saving || isFetching) dragReason = 'busy'
 
   const dragControls = useMemo(

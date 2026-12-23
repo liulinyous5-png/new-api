@@ -35,7 +35,7 @@ func HandleChannelAutoDisabled(channelError types.ChannelError, reason string) {
 			return
 		}
 	} else {
-		NotifyChannelWatchers(dto.NotifyTypeChannelAutoDisableAlert, func(string) (string, string) {
+		NotifyChannelWatchers(dto.NotifyTypeChannelAutoDisableAlert, channelError.ChannelId, func(string) (string, string) {
 			return subject, content
 		})
 	}

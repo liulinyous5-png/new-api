@@ -251,6 +251,11 @@ it('root restores all channel types only after verification', async () => {
     await screen.findByRole('option', { name: 'All channel types' })
   )
   expect(
+    screen.getByText(
+      /Administrators can only view and manage channels they created/
+    )
+  ).toBeVisible()
+  expect(
     screen.queryByLabelText('Allowed channel types')
   ).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -531,6 +533,44 @@ func TestCollectPendingUpstreamModelChangesFromModels_WithIgnoredRegexPatterns(t
 
 	require.Equal(t, []string{"claude-3-5-sonnet"}, pendingAddModels)
 	require.Equal(t, []string{}, pendingRemoveModels)
+}
+
+func TestUpstreamModelUpdateNotificationUsesRecipientScope(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, i18n.Init())
+	channels := []model.Channel{
+		{CreatorID: 8, Type: 1, Name: "owned"},
+		{CreatorID: 9, Type: 1, Name: "other"},
+		{CreatorID: 9, Type: 1, Name: "failed"},
+	}
+	require.NoError(t, db.Create(&channels).Error)
+	checks := upstreamModelChecks{
+		channels[0].Id: {added: []string{"owned-model"}, removed: []string{"retired-model"}, autoAdded: 1},
+		channels[1].Id: {added: []string{"owned-model", "other-model"}, removed: []string{"retired-model"}},
+		channels[2].Id: {failed: true},
+	}
+	owner := model.User{Id: 8, Role: common.RoleAdminUser}
+	scope, err := owner.ChannelScope()
+	require.NoError(t, err)
+	_, content := checks.notification(i18n.LangEn, scope)
+	assert.Contains(t, content, "owned (+2 / -1)")
+	assert.Contains(t, content, "owned-model")
+	assert.NotContains(t, content, "other (+")
+	assert.NotContains(t, content, "other-model")
+	assert.Contains(t, content, i18n.Translate(i18n.LangEn, i18n.MsgChannelUpstreamUpdateSummary, map[string]any{
+		"Checked": 1, "Changed": 1, "Added": 2, "Removed": 1, "AutoAdded": 1, "Failed": 0,
+	}))
+	_, content = checks.notification(i18n.LangEn, model.ChannelScope{Mode: "all"})
+	assert.Equal(t, 1, strings.Count(content, "owned-model"))
+	assert.Equal(t, 1, strings.Count(content, "retired-model"))
+	assert.Contains(t, content, "other-model")
+	assert.Contains(t, content, i18n.Translate(i18n.LangEn, i18n.MsgChannelUpstreamUpdateFailedChannels, map[string]any{
+		"Shown": 1, "Total": 1, "Ids": strconv.Itoa(channels[2].Id),
+	}))
+	delete(checks, channels[0].Id)
+	subject, content := checks.notification(i18n.LangEn, scope)
+	assert.Empty(t, subject)
+	assert.Empty(t, content)
 }
 
 func TestBuildUpstreamModelUpdateTaskNotificationContent_OmitOverflowDetails(t *testing.T) {

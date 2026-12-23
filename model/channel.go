@@ -22,6 +22,7 @@ import (
 
 type Channel struct {
 	Id                 int     `json:"id"`
+	CreatorID          int     `json:"-" gorm:"<-:create;not null;default:0;index"`
 	Type               int     `json:"type" gorm:"default:0"`
 	Key                string  `json:"key" gorm:"not null"`
 	OpenAIOrganization *string `json:"openai_organization"`
@@ -63,6 +64,7 @@ const ChannelStatusReasonAllKeysDisabled = "All keys are disabled"
 
 type ChannelInfo struct {
 	AccountCredentials     bool                  `json:"account_credentials,omitempty"`
+	PassThroughBodyLocked  *bool                 `json:"pass_through_body_locked,omitempty"`
 	IsMultiKey             bool                  `json:"is_multi_key"`                        // 是否多Key模式
 	MultiKeySize           int                   `json:"multi_key_size"`                      // 多Key模式下的Key数量
 	MultiKeyStatusList     map[int]int           `json:"multi_key_status_list"`               // key状态列表，key index -> status
@@ -1062,6 +1064,11 @@ func (channel *Channel) ValidateSettings() error {
 	return nil
 }
 
+func (channel *Channel) IsVertexPassThroughLocked() bool {
+	locked := channel.ChannelInfo.PassThroughBodyLocked
+	return channel.Type == constant.ChannelTypeVertexAi && locked != nil && *locked
+}
+
 func (channel *Channel) GetSetting() dto.ChannelSettings {
 	setting := dto.ChannelSettings{}
 	if channel.Setting != nil && *channel.Setting != "" {
@@ -1071,6 +1078,9 @@ func (channel *Channel) GetSetting() dto.ChannelSettings {
 			channel.Setting = nil // 清空设置以避免后续错误
 			_ = channel.Save()    // 保存修改
 		}
+	}
+	if channel.IsVertexPassThroughLocked() {
+		setting.PassThroughBodyEnabled = true
 	}
 	return setting
 }

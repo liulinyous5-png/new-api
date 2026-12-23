@@ -215,7 +215,7 @@ func DeleteModelMeta(c *gin.Context) {
 		return
 	}
 	if removeFromChannels && model.ChannelScopeFromContext(c.Request.Context()).Restricted() {
-		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("This operation requires access to all channel types"))
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("This operation requires super administrator privileges"))
 		return
 	}
 	result, err := model.DeleteModelMetadata([]int{id}, removeFromChannels, removePricing)
@@ -242,7 +242,7 @@ func BatchDeleteModelMeta(c *gin.Context) {
 		return
 	}
 	if request.RemoveFromChannels && model.ChannelScopeFromContext(c.Request.Context()).Restricted() {
-		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("This operation requires access to all channel types"))
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("This operation requires super administrator privileges"))
 		return
 	}
 	result, err := model.DeleteModelMetadata(request.ModelIDs, request.RemoveFromChannels, request.RemovePricing)

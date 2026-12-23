@@ -72,7 +72,7 @@ func issueChannelTestCertificate(t *testing.T, template x509.Certificate, issuer
 
 func TestTailinChannelMTLS(t *testing.T) {
 	// The deployment profile is loaded once per process. Isolate its keys, trust
-	// store and upstream ports across other tests and repeated -count runs.
+	// store and client pools across other tests and repeated -count runs.
 	const childEnv = "TEST_TAILIN_MTLS_CHILD"
 	variant := os.Getenv(childEnv)
 	if variant == "" {
@@ -100,6 +100,7 @@ func TestTailinChannelMTLS(t *testing.T) {
 	}
 	clientCert := issueChannelTestCertificate(t, clientTemplate, &ca)
 	serverCert := issueChannelTestCertificate(t, x509.Certificate{
+		DNSNames:    []string{"localhost"},
 		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}, &ca)
 	pool := x509.NewCertPool()
@@ -181,9 +182,6 @@ func TestTailinChannelMTLS(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(block), 0600))
 		t.Setenv(name, path)
 	}
-	t.Setenv("TAILIN_MTLS_ALLOWED_HOSTS", strings.Join([]string{
-		upstream.Listener.Addr().String(), untrusted.Listener.Addr().String(), gemini.Listener.Addr().String(),
-	}, ","))
 	// Give ordinary channels the same server trust so their negative control
 	// fails only when the upstream requests the missing client certificate.
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -202,6 +200,10 @@ func TestTailinChannelMTLS(t *testing.T) {
 		} else {
 			require.ErrorContains(t, err, "outside its validity period")
 		}
+		ordinary := &model.Channel{Type: constant.ChannelTypeGemini, Key: "test-gemini-key", BaseURL: &gemini.URL}
+		models, err := fetchChannelUpstreamModelIDs(ordinary)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"ordinary"}, models)
 		return
 	}
 
@@ -308,7 +310,8 @@ func TestTailinChannelMTLS(t *testing.T) {
 	}{
 		{"unbound channel", upstream.URL, dto.ChannelSettings{}, "certificate required"},
 		{"untrusted server certificate", untrusted.URL, tailin, "x509:"},
-		{"unlisted origin", forbidden.URL, tailin, "not allowed"},
+		{"plain HTTP", "http://" + forbidden.Listener.Addr().String(), tailin, "requires an HTTPS upstream URL"},
+		{"URL user info", "https://user@" + forbidden.Listener.Addr().String(), tailin, "without user information"},
 		{"cross origin redirect", upstream.URL + "/redirect", tailin, "307"},
 		{"explicit proxy", upstream.URL, dto.ChannelSettings{MTLSProfile: tailin.MTLSProfile, Proxy: forbidden.URL}, "direct connection"},
 		{"disabled verification", untrusted.URL, dto.ChannelSettings{MTLSProfile: tailin.MTLSProfile, TLSInsecureSkipVerify: true}, "certificate verification"},
@@ -320,18 +323,22 @@ func TestTailinChannelMTLS(t *testing.T) {
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
-	t.Run("account endpoint and Host overrides", func(t *testing.T) {
-		account, err := common.Marshal(model.ChannelCredential{Key: ch.Key, BaseURL: forbidden.URL})
+	t.Run("account selects a different HTTPS host without reloading the certificate", func(t *testing.T) {
+		_, port, err := net.SplitHostPort(upstream.Listener.Addr().String())
 		require.NoError(t, err)
-		target := &model.Channel{Type: ch.Type, Key: string(account), ChannelInfo: model.ChannelInfo{AccountCredentials: true}, BaseURL: &upstream.URL, Setting: ch.Setting}
-		_, err = fetchChannelUpstreamModelIDs(target)
-		require.ErrorContains(t, err, "not allowed")
-
+		account, err := common.Marshal(model.ChannelCredential{Key: ch.Key, BaseURL: "https://localhost:" + port})
+		require.NoError(t, err)
+		target := &model.Channel{Type: ch.Type, Key: string(account), ChannelInfo: model.ChannelInfo{AccountCredentials: true}, BaseURL: &forbidden.URL, Setting: ch.Setting}
+		models, err := fetchChannelUpstreamModelIDs(target)
+		require.NoError(t, err)
+		assert.Equal(t, []string{modelName}, models)
+	})
+	t.Run("mismatched Host override", func(t *testing.T) {
 		header, err := common.Marshal(map[string]string{"Host": forbidden.Listener.Addr().String()})
 		require.NoError(t, err)
-		target = &model.Channel{Type: ch.Type, Key: ch.Key, BaseURL: &upstream.URL, Setting: ch.Setting, HeaderOverride: common.GetPointer(string(header))}
+		target := &model.Channel{Type: ch.Type, Key: ch.Key, BaseURL: &upstream.URL, Setting: ch.Setting, HeaderOverride: common.GetPointer(string(header))}
 		_, err = fetchChannelUpstreamModelIDs(target)
-		require.ErrorContains(t, err, "not allowed")
+		require.ErrorContains(t, err, "Host")
 	})
 	t.Run("realtime WebSocket", func(t *testing.T) {
 		c, _ := newAuthenticatedContext(t, http.MethodGet, "/v1/realtime", nil, user.Id)
@@ -342,7 +349,7 @@ func TestTailinChannelMTLS(t *testing.T) {
 		_, err := (&openai.Adaptor{}).DoRequest(c, info, nil)
 		require.ErrorContains(t, err, "do not support WebSockets")
 	})
-	assert.Zero(t, forbiddenHandshakes.Load(), "no TLS handshakes may reach the unlisted origin")
+	assert.Zero(t, forbiddenHandshakes.Load(), "no TLS handshakes may reach an unintended destination")
 }
 
 func TestRelayKeepAliveDuringImagePreparation(t *testing.T) {

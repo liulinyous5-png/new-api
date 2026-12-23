@@ -315,6 +315,7 @@ export const channelFormSchema = z
     tls_insecure_skip_verify: z.boolean().optional(),
     mtls_profile: z.enum(['', 'tailin']).optional(),
     pass_through_body_enabled: z.boolean().optional(),
+    legacy_vertex_passthrough: z.boolean().optional(),
     responses_websocket_enabled: z.boolean().optional(),
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
@@ -487,6 +488,13 @@ export const channelFormSchema = z
   })
 
 export type ChannelFormValues = z.infer<typeof channelFormSchema>
+
+// Keep the user's draft switch value intact while switching providers.
+export function requiresBodyPassthrough(
+  values: Pick<ChannelFormValues, 'type' | 'legacy_vertex_passthrough'>
+): boolean {
+  return values.type === 41 && !values.legacy_vertex_passthrough
+}
 
 // ============================================================================
 // Default Form Values
@@ -702,6 +710,8 @@ export function transformChannelToFormDefaults(
     other: channel.other || '',
     multi_key_mode: 'single',
     is_editing: true,
+    legacy_vertex_passthrough:
+      channel.type === 41 && !channel.channel_info.pass_through_body_locked,
     account_credentials: channel.channel_info.account_credentials ?? false,
     multi_key_type: channel.channel_info.multi_key_mode || 'random',
     batch_add_set_key_prefix_2_name: false,
@@ -757,7 +767,9 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     force_format: formData.force_format || false,
     thinking_to_content: formData.thinking_to_content || false,
     proxy: formData.proxy?.trim() || '',
-    pass_through_body_enabled: formData.pass_through_body_enabled === true,
+    pass_through_body_enabled:
+      requiresBodyPassthrough(formData) ||
+      formData.pass_through_body_enabled === true,
     responses_websocket_enabled:
       supportsResponsesWebSocket(formData.type) &&
       formData.responses_websocket_enabled === true,
@@ -976,7 +988,10 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
     status_code_mapping: formData.status_code_mapping || null,
     tag: formData.tag || null,
     remark: formData.remark || '',
-    setting: buildSettingJSON(formData),
+    setting: buildSettingJSON({
+      ...formData,
+      legacy_vertex_passthrough: false,
+    }),
     param_override: formData.param_override || null,
     header_override: formData.header_override || null,
     settings: buildSettingsJSON(formData),

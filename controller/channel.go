@@ -702,6 +702,56 @@ type AddChannelRequest struct {
 	Channel                   *model.Channel        `json:"channel"`
 }
 
+// Only new Vertex channels (including copies and type changes) acquire the lock.
+// Existing Vertex channels keep their server-owned lock state on every edit.
+func applyVertexPassThroughLock(channel, original *model.Channel) error {
+	channelType := channel.Type
+	if original != nil && channelType == constant.ChannelTypeUnknown {
+		channelType = original.Type
+	}
+	if channelType != constant.ChannelTypeVertexAi {
+		channel.ChannelInfo.PassThroughBodyLocked = nil
+		if original != nil && original.IsVertexPassThroughLocked() {
+			// Persist the unlock even when GORM would skip an all-zero ChannelInfo.
+			channel.ChannelInfo.PassThroughBodyLocked = common.GetPointer(false)
+		}
+		return nil
+	}
+	if original != nil && original.Type == constant.ChannelTypeVertexAi {
+		if !original.IsVertexPassThroughLocked() || channel.Setting == nil {
+			return nil // An omitted setting is not part of the partial update.
+		}
+	}
+	channel.ChannelInfo.PassThroughBodyLocked = common.GetPointer(true)
+	if original != nil && channel.Setting == nil {
+		channel.Setting = original.Setting
+	}
+
+	// Keep unrecognized settings intact and remove case variants recognized by the JSON decoder.
+	var settings map[string]common.RawMessage
+	if channel.Setting != nil && *channel.Setting != "" {
+		if err := common.UnmarshalJsonStr(*channel.Setting, &settings); err != nil {
+			return err
+		}
+	}
+	if settings == nil {
+		settings = make(map[string]common.RawMessage)
+	}
+	const key = "pass_through_body_enabled"
+	for name := range settings {
+		if name != key && strings.EqualFold(name, key) {
+			delete(settings, name)
+		}
+	}
+	settings[key] = common.RawMessage("true")
+	data, err := common.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	channel.Setting = common.GetPointer(string(data))
+	return nil
+}
+
 func getVertexArrayKeys(keys string) ([]string, error) {
 	if keys == "" {
 		return nil, nil
@@ -742,10 +792,20 @@ func AddChannel(c *gin.Context) {
 		return
 	}
 
+	// GetSetting repairs malformed persisted settings. Never let it save
+	// an unvalidated channel before the creation policy runs.
+	input := addChannelRequest.Channel
+	var submittedSettings dto.ChannelSettings
+	if input != nil && input.Type != constant.ChannelTypeTaskPlugin && input.Setting != nil && *input.Setting != "" {
+		if err := common.UnmarshalJsonStr(*input.Setting, &submittedSettings); err != nil {
+			common.ApiErrorT(c, "Invalid channel settings format: {{error}}", map[string]any{"error": err.Error()})
+			return
+		}
+	}
 	// Binding a plugin needs the same permission on a New API channel as the
 	// type-61 channel dedicated to it.
-	if addChannelRequest.Channel != nil &&
-		(addChannelRequest.Channel.Type == constant.ChannelTypeTaskPlugin || len(addChannelRequest.Channel.GetSetting().TaskPluginBindings()) > 0) &&
+	if input != nil &&
+		(input.Type == constant.ChannelTypeTaskPlugin || len(submittedSettings.TaskPluginBindings()) > 0) &&
 		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.TaskPluginBind) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
@@ -759,6 +819,10 @@ func AddChannel(c *gin.Context) {
 		(addChannelRequest.Channel.BaseURL == nil || strings.TrimSpace(*addChannelRequest.Channel.BaseURL) == "")
 	// 使用统一的校验函数
 	if err := validateChannel(addChannelRequest.Channel, true); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := applyVertexPassThroughLock(input, nil); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -776,6 +840,8 @@ func AddChannel(c *gin.Context) {
 		common.ApiError(c, fmt.Errorf("multiple accounts require batch or aggregation mode"))
 		return
 	}
+	addChannelRequest.Channel.Id = 0
+	addChannelRequest.Channel.CreatorID = c.GetInt("id")
 	addChannelRequest.Channel.CreatedTime = common.GetTimestamp()
 	keys := make([]string, 0)
 	switch addChannelRequest.Mode {
@@ -1219,6 +1285,10 @@ func UpdateChannel(c *gin.Context) {
 	if channelHasSensitiveChanges(&channel, originChannel, requestData) &&
 		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {
 		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
+		return
+	}
+	if err := applyVertexPassThroughLock(&channel.Channel, originChannel); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 
@@ -1727,6 +1797,7 @@ func CopyChannel(c *gin.Context) {
 	// clone channel
 	clone := *origin // shallow copy is sufficient as we will overwrite primitives
 	clone.Id = 0     // let DB auto-generate
+	clone.CreatorID = c.GetInt("id")
 	clone.CreatedTime = common.GetTimestamp()
 	clone.Name = origin.Name + suffix
 	clone.TestTime = 0
@@ -1739,6 +1810,11 @@ func CopyChannel(c *gin.Context) {
 	if err := clone.ValidateSettings(); err != nil {
 		common.SysError(common.LogText("failed to validate cloned channel: %s", err.Error()))
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Failed to copy channel: invalid channel settings"})
+		return
+	}
+
+	if err := applyVertexPassThroughLock(&clone, nil); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 

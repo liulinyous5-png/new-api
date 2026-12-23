@@ -721,6 +721,60 @@ type upstreamModelUpdateSummary struct {
 	AutoAddedModels      int `json:"auto_added_models"`
 }
 
+// Keep results separate until delivery so each recipient gets only their
+// channels' counts, model samples and failures, even after a long-running scan.
+type upstreamModelCheck struct {
+	failed    bool
+	autoAdded int
+	added     []string
+	removed   []string
+}
+
+type upstreamModelChecks map[int]upstreamModelCheck
+
+func (checks upstreamModelChecks) notification(lang string, scope model.ChannelScope) (string, string) {
+	var channels []struct {
+		Id   int
+		Name string
+	}
+	if err := scope.Apply(model.DB.Model(&model.Channel{})).Select("id", "name").Order("id").Find(&channels).Error; err != nil {
+		common.SysLog(common.LogText("failed to check channel visibility for notification: %v", err))
+		return "", ""
+	}
+	var checked, added, removed, autoAdded int
+	var failed []int
+	var changes []upstreamModelUpdateChannelSummary
+	var addSamples, removeSamples []string
+	for _, channel := range channels {
+		result, ok := checks[channel.Id]
+		if !ok {
+			continue
+		}
+		checked++
+		if result.failed {
+			failed = append(failed, channel.Id)
+			continue
+		}
+		addCount := len(result.added) + result.autoAdded
+		if addCount == 0 && len(result.removed) == 0 {
+			continue
+		}
+		changes = append(changes, upstreamModelUpdateChannelSummary{
+			ChannelName: channel.Name, AddCount: addCount, RemoveCount: len(result.removed),
+		})
+		added += addCount
+		removed += len(result.removed)
+		autoAdded += result.autoAdded
+		addSamples = append(addSamples, result.added...)
+		removeSamples = append(removeSamples, result.removed...)
+	}
+	if len(changes) == 0 && len(failed) == 0 {
+		return "", ""
+	}
+	return i18n.Translate(lang, i18n.MsgChannelUpstreamUpdateNotifySubject),
+		buildUpstreamModelUpdateTaskNotificationContent(lang, checked, len(changes), added, removed, autoAdded, failed, changes, addSamples, removeSamples)
+}
+
 // runChannelUpstreamModelUpdateTaskOnce runs one synchronous upstream model
 // detection cycle and returns a summary for system task history. It honors ctx
 // cancellation between batches so a runner that loses its lease stops promptly.
@@ -732,14 +786,11 @@ type upstreamModelUpdateSummary struct {
 func runChannelUpstreamModelUpdateTaskOnce(ctx context.Context, force bool, allowAutoApply bool, report func(processed, total int)) upstreamModelUpdateSummary {
 	checkedChannels := 0
 	failedChannels := 0
-	failedChannelIDs := make([]int, 0)
+	checks := make(upstreamModelChecks)
 	changedChannels := 0
 	detectedAddModels := 0
 	detectedRemoveModels := 0
 	autoAddedModels := 0
-	channelSummaries := make([]upstreamModelUpdateChannelSummary, 0)
-	addModelSamples := make([]string, 0)
-	removeModelSamples := make([]string, 0)
 	refreshNeeded := false
 
 	// Count the enabled channels up front so progress can be reported as a
@@ -797,26 +848,23 @@ scanLoop:
 			modelsChanged, autoAdded, err := checkAndPersistChannelUpstreamModelUpdates(channel, &settings, force, allowAutoApply)
 			if err != nil {
 				failedChannels++
-				failedChannelIDs = append(failedChannelIDs, channel.Id)
+				checks[channel.Id] = upstreamModelCheck{failed: true}
 				common.SysLog(common.LogText("upstream model update check failed: channel_id=%d channel_name=%s err=%v", channel.Id, channel.Name, err))
 				continue
 			}
-			currentAddModels := normalizeModelNames(settings.UpstreamModelUpdateLastDetectedModels)
-			currentRemoveModels := normalizeModelNames(settings.UpstreamModelUpdateLastRemovedModels)
-			currentAddCount := len(currentAddModels) + autoAdded
-			currentRemoveCount := len(currentRemoveModels)
+			result := upstreamModelCheck{
+				added:     normalizeModelNames(settings.UpstreamModelUpdateLastDetectedModels),
+				removed:   normalizeModelNames(settings.UpstreamModelUpdateLastRemovedModels),
+				autoAdded: autoAdded,
+			}
+			checks[channel.Id] = result
+			currentAddCount := len(result.added) + autoAdded
+			currentRemoveCount := len(result.removed)
 			detectedAddModels += currentAddCount
 			detectedRemoveModels += currentRemoveCount
 			if currentAddCount > 0 || currentRemoveCount > 0 {
 				changedChannels++
-				channelSummaries = append(channelSummaries, upstreamModelUpdateChannelSummary{
-					ChannelName: channel.Name,
-					AddCount:    currentAddCount,
-					RemoveCount: currentRemoveCount,
-				})
 			}
-			addModelSamples = mergeModelNames(addModelSamples, currentAddModels)
-			removeModelSamples = mergeModelNames(removeModelSamples, currentRemoveModels)
 			if modelsChanged {
 				refreshNeeded = true
 			}
@@ -878,21 +926,7 @@ scanLoop:
 			))
 			return summary
 		}
-		service.NotifyUpstreamModelUpdateWatchers(func(lang string) (string, string) {
-			return i18n.Translate(lang, i18n.MsgChannelUpstreamUpdateNotifySubject),
-				buildUpstreamModelUpdateTaskNotificationContent(
-					lang,
-					checkedChannels,
-					changedChannels,
-					detectedAddModels,
-					detectedRemoveModels,
-					autoAddedModels,
-					failedChannelIDs,
-					channelSummaries,
-					addModelSamples,
-					removeModelSamples,
-				)
-		})
+		service.NotifyUpstreamModelUpdateWatchers(checks.notification)
 	}
 	return summary
 }

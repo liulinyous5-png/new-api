@@ -47,6 +47,7 @@ type AuditLog struct {
 
 type AuditLogFilter struct {
 	SelfView        bool // Server-selected metadata projection, independent of the viewer's actual role.
+	ViewerID        int
 	UserId          int
 	Username        string
 	Category        string
@@ -148,6 +149,9 @@ func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*Audit
 	}
 	if viewerRole < common.RoleRootUser {
 		query = query.Where("actor_role IN ?", []int{common.RoleCommonUser, common.RoleAdminUser})
+		// Channel audit entries include names, IDs and tags, even after deletion.
+		// Only the actor and root can read them.
+		query = query.Where("user_id = ? OR (COALESCE(action, '') NOT LIKE ? AND COALESCE(route, '') NOT LIKE ?)", filter.ViewerID, "channel.%", "/api/channel/%")
 	}
 	if filter.UserId > 0 {
 		query = query.Where("user_id = ?", filter.UserId)

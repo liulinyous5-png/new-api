@@ -282,7 +282,9 @@ func GetAllMidjourney(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 
 	// 解析其他查询参数
+	scope := model.ChannelScopeFromContext(c.Request.Context())
 	queryParams := model.TaskQueryParams{
+		ChannelScope:   &scope,
 		ChannelID:      c.Query("channel_id"),
 		MjID:           c.Query("mj_id"),
 		StartTimestamp: c.Query("start_timestamp"),

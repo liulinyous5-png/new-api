@@ -143,7 +143,7 @@ func InitHttpClient() {
 	proxyClients.store(clientCacheKey("", policy), httpClient)
 	ssrfProtectedHTTPClient = newProtectedFetchHTTPClient()
 
-	if os.Getenv("TAILIN_MTLS_ALLOWED_HOSTS") != "" {
+	if os.Getenv("TAILIN_MTLS_CERT_FILE") != "" || os.Getenv("TAILIN_MTLS_KEY_FILE") != "" {
 		if _, err := tailinMTLSProfile(); err != nil {
 			logger.LogWarn(context.Background(), common.LogText("Tailin mTLS unavailable: %s", err.Error()))
 		}

@@ -649,6 +649,9 @@ export function UsersMutateDrawer({
                           )}
                           <p className='text-muted-foreground text-xs'>
                             {t(
+                              'Administrators can only view and manage channels they created.'
+                            )}{' '}
+                            {t(
                               'All types includes future types. Selected types limits both viewing and managing channels. Changing this scope signs the administrator out.'
                             )}
                           </p>

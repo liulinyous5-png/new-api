@@ -72,7 +72,7 @@ func HandleConsumeLogForTTFTMonitor(logEntry *model.Log, userId int, params mode
 		}
 	} else {
 		// Use static type so existing per-type notification limit works as designed.
-		NotifyChannelWatchers(dto.NotifyTypeTTFTAlert, func(string) (string, string) {
+		NotifyChannelWatchers(dto.NotifyTypeTTFTAlert, params.ChannelId, func(string) (string, string) {
 			return subject, content
 		})
 	}

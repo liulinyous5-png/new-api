@@ -173,6 +173,7 @@ import {
   channelFormSchema,
   channelsQueryKeys,
   getAdvancedCustomStats,
+  requiresBodyPassthrough,
   transformChannelToFormDefaults,
   type ChannelFormValues,
   deduplicateKeys,
@@ -593,6 +594,7 @@ export function ChannelMutateDrawer({
   const keyMode = formValues.key_mode
   const currentGroups = formValues.group
   const currentType = formValues.type
+  const bodyPassthroughLocked = requiresBodyPassthrough(formValues)
   const baseUrlPlaceholder = [CHANNEL_TYPE_VLLM, CHANNEL_TYPE_SGLANG].includes(
     currentType
   )
@@ -1919,15 +1921,19 @@ export function ChannelMutateDrawer({
           <div className='space-y-0.5'>
             <FormLabel>{t('Pass Through Body')}</FormLabel>
             <FormDescription>
-              {t(
-                'Preserve upstream-specific fields when API formats match; bypasses model redirect, parameter override and format conversion'
-              )}
+              {bodyPassthroughLocked
+                ? t(
+                    'This Vertex AI channel always forwards the original request body. Format conversion and parameter overrides are disabled.'
+                  )
+                : t(
+                    'Preserve upstream-specific fields when API formats match; bypasses model redirect, parameter override and format conversion'
+                  )}
             </FormDescription>
           </div>
           <FormControl>
             <Switch
-              disabled={sensitiveLocked}
-              checked={field.value}
+              disabled={sensitiveLocked || bodyPassthroughLocked}
+              checked={bodyPassthroughLocked || field.value}
               onCheckedChange={(value) => {
                 if (!value) {
                   field.onChange(false)
@@ -2240,7 +2246,7 @@ export function ChannelMutateDrawer({
           controlId={mtlsControlId}
           label={t('Use Tailin client certificate')}
           description={t(
-            'Uses the server-managed certificate for requests to approved Tailin hosts. Requires upstream TLS verification, an empty proxy address, and Responses WebSocket turned off.'
+            'When enabled, the server presents the client certificate to any HTTPS upstream configured for this channel. Keep upstream TLS verification on, leave the proxy address blank, and turn off Responses WebSocket.'
           )}
           checked={field.value === 'tailin'}
           onCheckedChange={(checked) => field.onChange(checked ? 'tailin' : '')}
@@ -4470,12 +4476,12 @@ export function ChannelMutateDrawer({
                   )}
                 />
               )}
-                                                     {(currentType === 1 || currentType === 3) && (
-                                <AccountCredentialsField
-                                  control={form.control}
-                                  disabled={sensitiveLocked}
-                                />
-                              )}
+              {(currentType === 1 || currentType === 3) && (
+                <AccountCredentialsField
+                  control={form.control}
+                  disabled={sensitiveLocked}
+                />
+              )}
               <FormField
                 control={form.control}
                 name='key'
@@ -4560,10 +4566,9 @@ export function ChannelMutateDrawer({
                             </Button>
                           )}
                         </span>
-                         {(currentType === 1 ||
-                                        currentType === 3) && (
-                                        <AccountCredentialsHelp />
-                                      )}
+                        {(currentType === 1 || currentType === 3) && (
+                          <AccountCredentialsHelp />
+                        )}
                       </FormDescription>
                       {isEditing && canRevealChannelKey && (
                         <div className='border-border/60 mt-4 flex flex-col gap-3 border-y border-dashed py-4'>

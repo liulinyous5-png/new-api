@@ -35,8 +35,8 @@ func ChannelTaskContext(ctx context.Context, userID int, permission Permission) 
 	return context.WithValue(ctx, channelTaskActorKey{}, channelTaskActor{userID, permission}), nil
 }
 
-// ChannelTaskAllows rechecks the actor and current channel type at execution,
-// so queued work cannot outlive a revocation or a channel type change.
+// ChannelTaskAllows rechecks the actor, ownership and current channel type
+// at execution so queued work cannot outlive a revocation.
 func ChannelTaskAllows(ctx context.Context, channel *model.Channel) bool {
 	if ctx == nil {
 		return true
@@ -50,8 +50,8 @@ func ChannelTaskAllows(ctx context.Context, channel *model.Channel) bool {
 		return false
 	}
 	var stored model.Channel
-	if err := model.DB.Select("id", "type").First(&stored, channel.Id).Error; err != nil {
+	if err := model.DB.Select("id", "creator_id", "type").First(&stored, channel.Id).Error; err != nil {
 		return false
 	}
-	return stored.Type == channel.Type && model.ChannelScopeFromContext(current).Allows(stored.Type)
+	return stored.Type == channel.Type && model.ChannelScopeFromContext(current).AllowsChannel(&stored)
 }

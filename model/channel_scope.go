@@ -14,6 +14,10 @@ import (
 type ChannelScope struct {
 	Mode  string `json:"mode"`
 	Types []int  `json:"types"`
+
+	// Set only from the authenticated user, never from the configurable
+	// channel types. Zero is reserved for root and internal jobs.
+	creatorID int
 }
 
 var ErrInvalidChannelScope = errors.New("Invalid channel visibility scope")
@@ -42,13 +46,21 @@ func (scope *ChannelScope) Normalize() error {
 	return nil
 }
 
-func (scope ChannelScope) Restricted() bool { return scope.Mode != "all" }
+func (scope ChannelScope) Restricted() bool { return scope.creatorID != 0 || scope.Mode != "all" }
 
+// Allows checks the type only, e.g. when creating a new channel.
 func (scope ChannelScope) Allows(channelType int) bool {
 	return scope.Mode == "all" || (scope.Mode == "selected" && slices.Contains(scope.Types, channelType))
 }
 
+func (scope ChannelScope) AllowsChannel(channel *Channel) bool {
+	return channel != nil && (scope.creatorID == 0 || scope.creatorID == channel.CreatorID) && scope.Allows(channel.Type)
+}
+
 func (scope ChannelScope) Apply(query *gorm.DB) *gorm.DB {
+	if scope.creatorID != 0 {
+		query = query.Where("creator_id = ?", scope.creatorID)
+	}
 	if scope.Mode == "all" {
 		return query
 	}
@@ -58,10 +70,23 @@ func (scope ChannelScope) Apply(query *gorm.DB) *gorm.DB {
 	return query.Where("type IN ?", scope.Types)
 }
 
+// applyToChannelReferences filters dashboard rows stored in the primary DB.
+// Usage logs can be on a different server and resolve IDs separately.
+func (scope *ChannelScope) applyToChannelReferences(query *gorm.DB) *gorm.DB {
+	if scope == nil || !scope.Restricted() {
+		return query
+	}
+	visible := scope.Apply(DB.Model(&Channel{})).Select("id")
+	return query.Where("channel_id IN (?) OR channel_id = 0", visible)
+}
+
 func (user *User) ChannelScope() (ChannelScope, error) {
 	scope := ChannelScope{Mode: "all", Types: []int{}}
 	if user.Role == common.RoleRootUser {
 		return scope, nil
+	}
+	if user.Id <= 0 {
+		return ChannelScope{}, ErrInvalidChannelScope
 	}
 	if user.AdminChannelScopeData != "" {
 		scope = ChannelScope{}
@@ -72,12 +97,16 @@ func (user *User) ChannelScope() (ChannelScope, error) {
 			return ChannelScope{}, err
 		}
 	}
+	scope.creatorID = user.Id
 	return scope, nil
 }
 
 // GetAdminChannelScope reads current authorization state from the primary DB.
 // A stale session/PAT snapshot must never restore a revoked channel scope.
 func GetAdminChannelScope(userID int) (ChannelScope, error) {
+	if userID <= 0 {
+		return ChannelScope{}, ErrInvalidChannelScope
+	}
 	var user User
 	if err := DB.Select("id", "role", "status", "admin_channel_scope").First(&user, userID).Error; err != nil {
 		return ChannelScope{}, err

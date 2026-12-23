@@ -1368,6 +1368,74 @@ test.each(['stacked', 'inline'])(
   }
 )
 
+test('choosing Vertex AI locks body passthrough without changing the draft for other providers', async () => {
+  const user = userEvent.setup()
+  render(<ConfigurationHarness />)
+  await user.click(screen.getByRole('option', { name: /^Vertex AI / }))
+  const quick = screen.getByRole('switch', { name: 'Pass Through Body' })
+  expect(quick).toBeChecked()
+  expect(quick).toHaveAttribute('aria-disabled', 'true')
+  expect(
+    screen.getByRole('switch', { name: 'Pass Through Request Headers' })
+  ).not.toHaveAttribute('aria-disabled', 'true')
+  await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
+  const detailed = screen.getByRole('switch', { name: 'Pass Through Body' })
+  expect(detailed).toBeChecked()
+  expect(detailed).toHaveAttribute('aria-disabled', 'true')
+
+  await user.click(screen.getByRole('tab', { name: /Connection & Models/ }))
+  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(screen.getByRole('option', { name: 'OpenAI Built-in #1' }))
+  const editable = screen.getByRole('switch', { name: 'Pass Through Body' })
+  expect(editable).not.toBeChecked()
+  expect(editable).not.toHaveAttribute('aria-disabled', 'true')
+})
+
+test('a locked Vertex AI channel stays locked in both the header and detailed settings after loading', async () => {
+  useWideScreen()
+  editingChannel = channelSchema.parse({
+    ...editingChannel,
+    type: 41,
+    setting: JSON.stringify({ pass_through_body_enabled: true }),
+    channel_info: { pass_through_body_locked: true },
+  })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
+  const toggles = screen.getAllByRole('switch', { name: 'Pass Through Body' })
+  expect(toggles).toHaveLength(2)
+  for (const toggle of toggles) {
+    expect(toggle).toBeChecked()
+    expect(toggle).toHaveAttribute('aria-disabled', 'true')
+  }
+})
+
+test.each([false, true])(
+  'an existing unlocked Vertex AI channel preserves its editable passthrough value of %s on save',
+  async (enabled) => {
+    editingChannel = {
+      ...editingChannel,
+      type: 41,
+      other: '{"default":"global"}',
+      setting: JSON.stringify({ pass_through_body_enabled: enabled }),
+    }
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = userEvent.setup()
+    render(<ConfigurationHarness currentRow={editingChannel} />)
+    await screen.findByDisplayValue('Existing channel')
+    const toggle = screen.getByRole('switch', { name: 'Pass Through Body' })
+    expect(toggle).toHaveAttribute('aria-checked', String(enabled))
+    expect(toggle).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    const payload = put.mock.calls[0]?.[1] as { setting: string }
+    expect(JSON.parse(payload.setting).pass_through_body_enabled).toBe(enabled)
+  }
+)
+
 test('quick options show only applicable shortcuts when the provider changes', async () => {
   const user = userEvent.setup()
   render(<ConfigurationHarness />)

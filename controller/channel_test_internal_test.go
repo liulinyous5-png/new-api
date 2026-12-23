@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 
@@ -189,6 +190,113 @@ func TestCopyChannelRejectsInvalidLegacyProxySettings(t *testing.T) {
 	var channelCount int64
 	require.NoError(t, db.Model(&model.Channel{}).Count(&channelCount).Error)
 	assert.Equal(t, int64(1), channelCount)
+}
+
+func TestVertexChannelBodyPassthrough(t *testing.T) {
+	for _, engine := range []struct{ name, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(engine.name, func(t *testing.T) {
+			dsn := os.Getenv(engine.env)
+			if engine.env != "" && dsn == "" {
+				t.Skip("set " + engine.env + " to run this database")
+			}
+			db := modelManagementDB(t, engine.name, dsn)
+			require.NoError(t, db.Create(&model.User{Id: 1, Username: "root", Role: common.RoleRootUser}).Error)
+
+			update := func(id int, fields map[string]any) *model.Channel {
+				t.Helper()
+				fields["id"] = id
+				body, err := common.Marshal(fields)
+				require.NoError(t, err)
+				rec := putUpdateChannel(t, 1, common.RoleRootUser, string(body))
+				require.Contains(t, rec.Body.String(), `"success":true`)
+				saved, err := model.GetChannelById(id, true)
+				require.NoError(t, err)
+				return saved
+			}
+
+			const region = `{"default":"global"}`
+			vertex := &model.Channel{
+				Name: "new Vertex", Type: constant.ChannelTypeVertexAi, Models: "gemini-test", Group: "default",
+				Key: "key-a\nkey-b", Other: region, OtherSettings: `{"vertex_key_type":"api_key"}`,
+				Setting: common.GetPointer(`{"pass_through_body_enabled":false,"custom":7}`),
+			}
+			body, err := common.Marshal(AddChannelRequest{Mode: "batch", Channel: vertex})
+			require.NoError(t, err)
+			rec := postAddChannel(t, 1, common.RoleRootUser, string(body))
+			require.Contains(t, rec.Body.String(), `"success":true`)
+			var created []model.Channel
+			require.NoError(t, db.Order("id").Find(&created).Error)
+			require.Len(t, created, 2)
+			for _, ch := range created {
+				assert.Equal(t, common.GetPointer(true), ch.ChannelInfo.PassThroughBodyLocked)
+				assert.True(t, ch.GetSetting().PassThroughBodyEnabled)
+				require.NotNil(t, ch.Setting)
+				assert.JSONEq(t, `{"pass_through_body_enabled":true,"custom":7}`, *ch.Setting)
+			}
+
+			locked := update(created[0].Id, map[string]any{
+				"setting":      `{"PASS_THROUGH_BODY_ENABLED":false,"custom":8}`,
+				"channel_info": map[string]any{"pass_through_body_locked": false},
+			})
+			require.NotNil(t, locked.Setting)
+			assert.JSONEq(t, `{"pass_through_body_enabled":true,"custom":8}`, *locked.Setting)
+			locked = update(locked.Id, map[string]any{"setting": nil})
+			assert.True(t, locked.GetSetting().PassThroughBodyEnabled)
+			assert.Equal(t, common.GetPointer(true), locked.ChannelInfo.PassThroughBodyLocked)
+
+			vertex.Name, vertex.Key, vertex.Setting = "single Vertex", "key-c", nil
+			body, err = common.Marshal(AddChannelRequest{Mode: "single", Channel: vertex})
+			require.NoError(t, err)
+			require.Contains(t, postAddChannel(t, 1, common.RoleRootUser, string(body)).Body.String(), `"success":true`)
+			var single model.Channel
+			require.NoError(t, db.Where("name = ?", vertex.Name).First(&single).Error)
+			require.NotNil(t, single.Setting)
+			assert.JSONEq(t, `{"pass_through_body_enabled":true}`, *single.Setting)
+			// A stored lock also governs runtime behavior if an older writer omitted the flag.
+			single.Setting = nil
+			assert.True(t, single.GetSetting().PassThroughBodyEnabled)
+
+			vertex.Setting = common.GetPointer(`{"pass_through_body_enabled":`)
+			body, err = common.Marshal(AddChannelRequest{Mode: "single", Channel: vertex})
+			require.NoError(t, err)
+			require.Contains(t, postAddChannel(t, 1, common.RoleRootUser, string(body)).Body.String(), `"success":false`)
+			var count int64
+			require.NoError(t, db.Model(&model.Channel{}).Count(&count).Error)
+			assert.EqualValues(t, 3, count)
+
+			// Rows created before the lock was introduced remain editable in both directions.
+			legacy := &model.Channel{Type: constant.ChannelTypeVertexAi, Name: "legacy Vertex", Key: "old-key", Models: "gemini-test", Group: "default", Other: region}
+			require.NoError(t, db.Create(legacy).Error)
+			legacy = update(legacy.Id, map[string]any{"name": "legacy edited"})
+			assert.Nil(t, legacy.Setting)
+			legacy = update(legacy.Id, map[string]any{"setting": `{"pass_through_body_enabled":true}`})
+			assert.True(t, legacy.GetSetting().PassThroughBodyEnabled)
+			legacy = update(legacy.Id, map[string]any{"setting": `{"pass_through_body_enabled":false}`})
+			assert.False(t, legacy.GetSetting().PassThroughBodyEnabled)
+
+			copyRec := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(copyRec)
+			ctx.Params = gin.Params{{Key: "id", Value: fmt.Sprint(legacy.Id)}}
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/api/channel/copy", nil)
+			ctx.Set("id", 1)
+			ctx.Set("role", common.RoleRootUser)
+			CopyChannel(ctx)
+			require.Contains(t, copyRec.Body.String(), `"success":true`)
+			var clone model.Channel
+			require.NoError(t, db.Where("name = ?", legacy.Name+"_copy").First(&clone).Error)
+			assert.True(t, clone.GetSetting().PassThroughBodyEnabled)
+			assert.True(t, update(clone.Id, map[string]any{"setting": "{}"}).GetSetting().PassThroughBodyEnabled)
+			require.NoError(t, db.First(legacy, legacy.Id).Error)
+			assert.False(t, legacy.GetSetting().PassThroughBodyEnabled)
+
+			other := update(locked.Id, map[string]any{"type": constant.ChannelTypeOpenAI, "setting": `{"custom":9}`})
+			assert.False(t, other.GetSetting().PassThroughBodyEnabled)
+			assert.Equal(t, common.GetPointer(false), other.ChannelInfo.PassThroughBodyLocked)
+			converted := update(other.Id, map[string]any{"type": constant.ChannelTypeVertexAi, "other": region})
+			require.NotNil(t, converted.Setting)
+			assert.JSONEq(t, `{"pass_through_body_enabled":true,"custom":9}`, *converted.Setting)
+		})
+	}
 }
 
 func TestDeleteChannelResetsProxyCacheWhenPreReadFails(t *testing.T) {

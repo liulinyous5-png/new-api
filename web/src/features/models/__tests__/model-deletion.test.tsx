@@ -20,7 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
@@ -61,6 +61,9 @@ function mount(batch = false) {
   )
   return { onSuccess, invalidate }
 }
+beforeEach(() => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+})
 afterEach(() => {
   cleanup()
   useAuthStore.getState().auth.reset()
@@ -165,7 +168,6 @@ describe('model deletion', () => {
 })
 
 it('lets a super administrator remove pricing independently of channel removal', async () => {
-  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
   const post = vi.spyOn(api, 'post').mockResolvedValue({
     data: { success: true, data: { deleted_count: 2, updated_channels: 0 } },
   })
@@ -194,9 +196,15 @@ it('lets a super administrator remove pricing independently of channel removal',
   expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['channels'] })
 })
 
-it('keeps pricing removal unavailable to an ordinary administrator', () => {
+it('keeps global channel and pricing removal unavailable to an ordinary administrator', () => {
   useAuthStore.getState().auth.setUser({ id: 2, username: 'admin', role: 10 })
   mount()
+  expect(
+    screen.getByRole('checkbox', { name: /Also remove from all channels/ })
+  ).toHaveAttribute('aria-disabled', 'true')
+  expect(
+    screen.queryByText('Only available for exact matching')
+  ).not.toBeInTheDocument()
   expect(
     screen.getByRole('checkbox', { name: 'Also remove pricing' })
   ).toHaveAttribute('aria-disabled', 'true')
